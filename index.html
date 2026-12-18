@@ -2198,6 +2198,45 @@
     }
 
     const { presets: PRESET_ITEMS, abstracts: ABSTRACT_ITEMS } = buildBaseCatalog();
+    const STATIC_CUSTOM_ITEMS = [
+      {
+        id: 'custom-1797530217514',
+        title: 'Custom Foto 1',
+        creator: 'Koleksi Pribadi',
+        category: 'CUSTOM UPLOAD',
+        dataUrl: './data/uploads/custom-1797530217514.jpg',
+        spineBg: '#3e5c49',
+        spineFg: '#f6f3ec',
+        accent: '#d8e2d2',
+        height: 109,
+        tilt: '-0.35',
+      },
+      {
+        id: 'custom-1797530210965',
+        title: 'Custom Foto 2',
+        creator: 'Koleksi Pribadi',
+        category: 'CUSTOM UPLOAD',
+        dataUrl: './data/uploads/custom-1797530210965.jpg',
+        spineBg: '#4f5d75',
+        spineFg: '#f6f3ec',
+        accent: '#bfc8d6',
+        height: 105,
+        tilt: '0.40',
+      },
+      {
+        id: 'custom-1797530188156',
+        title: 'Custom Foto 3',
+        creator: 'Koleksi Pribadi',
+        category: 'CUSTOM UPLOAD',
+        dataUrl: './data/uploads/custom-1797530188156.jpg',
+        spineBg: '#c96b4b',
+        spineFg: '#f6f3ec',
+        accent: '#e9d8c6',
+        height: 108,
+        tilt: '-0.20',
+      },
+    ];
+
     const artDataUrlCache = new Map();
     const thumbDataUrlCache = new Map();
     let sharedArtCanvas = null;
@@ -2824,7 +2863,9 @@
     }
 
     async function loadInitialState() {
-      if (window.location.protocol === 'file:') {
+      const isStaticHost = window.location.protocol === 'file:' || /\.github\.io$/i.test(window.location.hostname);
+      if (isStaticHost) {
+        storageBackend = 'local';
         loadStorage();
         return;
       }
@@ -2863,9 +2904,13 @@
 
     function getPlayableCatalog() {
       const deletedSet = new Set(state.deletedIds);
+      const existingCustomIds = new Set(state.customUploads.map((u) => u.id));
+      const activeStaticCustom = storageBackend === 'server'
+        ? []
+        : STATIC_CUSTOM_ITEMS.filter((item) => !deletedSet.has(item.id) && !existingCustomIds.has(item.id));
       const activePresets = PRESET_ITEMS.filter((item) => !deletedSet.has(item.id));
       const activeAbstracts = ABSTRACT_ITEMS.filter((item) => !deletedSet.has(item.id));
-      return [...state.customUploads, ...activePresets, ...activeAbstracts].slice(0, TOTAL_SHELF_SPINES - 1);
+      return [...state.customUploads, ...activeStaticCustom, ...activePresets, ...activeAbstracts].slice(0, TOTAL_SHELF_SPINES - 1);
     }
 
     function getRecordKey(artworkId, gridSize, mode) {

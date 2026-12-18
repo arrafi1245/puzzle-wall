@@ -1,0 +1,4244 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Puzzle Wall: CustomSnap Puzzle</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Manrope:wght@400;500;600;800&display=swap">
+  <style>
+    :root {
+      --font-ui: "Manrope", "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+
+      --ink: #17181c;
+      --ink-soft: rgba(23, 24, 28, 0.56);
+      --ink-faint: rgba(23, 24, 28, 0.14);
+      --bg-fallback: #e9e9ec;
+      --wall-bg: #ffffff;
+      --tooltip-bg: #17181c;
+      --tooltip-fg: #f6f3ec;
+      --ease: cubic-bezier(.2, .8, .2, 1);
+
+      --canvas-w: 1600px;
+      --canvas-h: 893px;
+      --wall-left: 240px;
+      --wall-top: 62px;
+      --wall-w: 1025px;
+      --wall-h: 578px;
+      --shelf-left: 420px;
+      --shelf-top: 669px;
+      --shelf-w: 806px;
+
+      --visible-wall-left: 240px;
+      --visible-wall-w: 1025px;
+      --board-size: clamp(320px, calc(var(--visible-wall-w) - 510px), 448px);
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+      background: var(--bg-fallback);
+      color: var(--ink);
+      font-family: var(--font-ui);
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.45;
+    }
+
+    input {
+      font: inherit;
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 2px;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* Full-viewport architectural room stage */
+    .viewport-stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: var(--bg-fallback);
+    }
+
+    #scene-canvas {
+      position: relative;
+      width: var(--canvas-w);
+      height: var(--canvas-h);
+      flex: 0 0 auto;
+      background: var(--wall-bg);
+      transform-origin: center center;
+      overflow: hidden;
+    }
+
+    /* Multi-layer parallax living-room architecture (GPU-only direct transforms, zero root cascade) */
+    .room-parallax-far {
+      position: absolute;
+      inset: -24px;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .room-backdrop {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(ellipse 68% 58% at 14% 12%, rgba(255, 250, 240, 0.72) 0%, rgba(255, 255, 255, 0) 64%),
+        linear-gradient(180deg, rgba(23, 24, 28, 0.032) 0%, rgba(255, 255, 255, 0) 86px),
+        linear-gradient(90deg, rgba(23, 24, 28, 0.04) 0%, rgba(255, 255, 255, 0) 264px),
+        linear-gradient(270deg, rgba(23, 24, 28, 0.045) 0%, rgba(255, 255, 255, 0) 355px),
+        linear-gradient(180deg, rgba(255, 255, 255, 0) 790px, rgba(23, 24, 28, 0.05) 917px);
+    }
+
+    .room-sun-shafts {
+      position: absolute;
+      inset: 0;
+      opacity: 0.55;
+      transform: translate3d(0, 0, 0);
+    }
+
+    .wall-architectural-frame {
+      position: absolute;
+      left: 264px;
+      top: 86px;
+      width: 1025px;
+      height: 578px;
+      border: 1px solid rgba(23, 24, 28, 0.045);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.9),
+        0 18px 48px -32px rgba(23, 24, 28, 0.14);
+    }
+
+    .room-floor-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 804px;
+      height: 1px;
+      background: rgba(23, 24, 28, 0.065);
+    }
+
+    .room-parallax-mid {
+      position: absolute;
+      inset: -32px;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .room-prop-left {
+      position: absolute;
+      left: 22px;
+      top: 12px;
+      width: 228px;
+      height: 920px;
+      opacity: 0.96;
+      transform: translate3d(0, 0, 0);
+    }
+
+    .room-prop-right {
+      position: absolute;
+      right: 18px;
+      top: 12px;
+      width: 310px;
+      height: 920px;
+      opacity: 0.96;
+      transform: translate3d(0, 0, 0);
+    }
+
+    /* Lightweight Pure-CSS Ambient Background Sparkles (GPU-only opacity & transform) */
+    .bg-sparkles {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 3;
+      overflow: hidden;
+      contain: strict;
+    }
+
+    @keyframes bgSparkleTwinkle {
+      0%, 100% {
+        opacity: 0;
+        transform: translate3d(0, 4px, 0) scale(0.35) rotate(0deg);
+      }
+      35% {
+        opacity: var(--sp-max, 0.65);
+        transform: translate3d(0, -2px, 0) scale(1) rotate(22deg);
+      }
+      55% {
+        opacity: var(--sp-mid, 0.32);
+        transform: translate3d(0, -4px, 0) scale(0.72) rotate(35deg);
+      }
+      75% {
+        opacity: var(--sp-max, 0.65);
+        transform: translate3d(0, -6px, 0) scale(0.95) rotate(45deg);
+      }
+    }
+
+    .bg-sparkle {
+      position: absolute;
+      left: var(--sx);
+      top: var(--sy);
+      width: var(--ss, 10px);
+      height: var(--ss, 10px);
+      color: var(--sc, #dfb152);
+      animation: bgSparkleTwinkle var(--sd, 5s) var(--ease) var(--sdel, 0s) infinite;
+    }
+
+    .bg-sparkle svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .bg-sparkle.is-dot {
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    /* Main interactive wall area (x: 240..1265, y: 62..640) */
+    #wall {
+      position: absolute;
+      left: var(--visible-wall-left);
+      top: var(--wall-top);
+      width: var(--visible-wall-w);
+      height: var(--wall-h);
+      background: transparent;
+      z-index: 10;
+    }
+
+    /* Wall Header (Always visible) */
+    .wall-header {
+      position: absolute;
+      top: 22px;
+      left: 28px;
+      right: 28px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      z-index: 30;
+      pointer-events: none;
+    }
+
+    .wall-header > * {
+      pointer-events: auto;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .player-avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--ink);
+      color: var(--tooltip-fg);
+      display: grid;
+      place-items: center;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      flex: 0 0 auto;
+    }
+
+    .player-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .player-name-btn {
+      font-size: 16px;
+      font-weight: 500;
+      line-height: 1.15;
+      color: var(--ink);
+      text-align: left;
+      padding: 1px 4px;
+      margin: -1px -4px;
+      border-radius: 3px;
+      transition: background-color 0.18s var(--ease);
+    }
+
+    .player-name-btn:hover {
+      background: rgba(23, 24, 28, 0.06);
+    }
+
+    .player-name-input {
+      font-size: 16px;
+      font-weight: 500;
+      line-height: 1.15;
+      color: var(--ink);
+      border: 1px solid var(--ink);
+      border-radius: 3px;
+      padding: 0 4px;
+      width: 132px;
+      background: #fff;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: rgba(23, 24, 28, 0.62);
+    }
+
+    .action-link {
+      padding: 3px 0;
+      min-height: 22px;
+      transition: color 0.18s var(--ease);
+    }
+
+    .action-link:hover {
+      color: var(--ink);
+    }
+
+    .action-link.confirming {
+      color: #a62626;
+      font-weight: 600;
+    }
+
+    /* Center View Toggle (26px from top of wall) */
+    .view-toggle {
+      position: absolute;
+      left: 50%;
+      top: 4px;
+      transform: translateX(-50%);
+      display: inline-flex;
+      align-items: center;
+      background: rgba(23, 24, 28, 0.055);
+      padding: 2px;
+      border-radius: 4px;
+      gap: 2px;
+    }
+
+    .view-toggle-btn {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      padding: 6px 13px;
+      border-radius: 3px;
+      color: var(--ink-soft);
+      transition: background-color 0.22s var(--ease), color 0.22s var(--ease), box-shadow 0.22s var(--ease);
+    }
+
+    .view-toggle-btn[aria-selected="true"] {
+      background: var(--wall-bg);
+      color: var(--ink);
+      box-shadow: 0 1px 3px rgba(23, 24, 28, 0.12);
+    }
+
+    /* Right Header (34px gaps) */
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 34px;
+    }
+
+    .header-stats {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--ink);
+      line-height: 1.35;
+    }
+
+    .header-stats-sub {
+      display: block;
+      font-size: 9px;
+      color: var(--ink-soft);
+    }
+
+    .header-clock {
+      text-align: right;
+      line-height: 1.25;
+    }
+
+    .clock-time {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+      letter-spacing: 0.02em;
+    }
+
+    .clock-date {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--ink-soft);
+      letter-spacing: 0.03em;
+    }
+
+    .header-audio-wrap {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .header-divider {
+      width: 1px;
+      height: 22px;
+      background: var(--ink-faint);
+    }
+
+    .audio-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: var(--ink);
+      transition: background-color 0.18s var(--ease);
+    }
+
+    .audio-btn:hover {
+      background: rgba(23, 24, 28, 0.06);
+    }
+
+    .audio-btn[aria-pressed="true"] {
+      color: var(--ink-soft);
+    }
+
+    /* Gallery View (larger visible cards, caption & action row) */
+    #gallery-view {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 108px;
+      height: 396px;
+      overflow: hidden;
+      cursor: grab;
+      transition: opacity 0.35s var(--ease), transform 0.35s var(--ease);
+      z-index: 10;
+    }
+
+    #gallery-view.grabbing {
+      cursor: grabbing;
+    }
+
+    #gallery-view.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px);
+    }
+
+    .gallery-track {
+      position: relative;
+      height: 274px;
+      display: flex;
+      align-items: center;
+      transition: transform 0.42s var(--ease);
+    }
+
+    .gallery-track.dragging {
+      transition: none;
+    }
+
+    .gallery-card {
+      position: relative;
+      flex: 0 0 auto;
+      width: 164px;
+      margin: 0 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transition: margin 0.38s var(--ease);
+    }
+
+    .gallery-card.is-focused {
+      margin: 0 34px;
+    }
+
+    .gallery-cover-btn {
+      width: 164px;
+      height: 164px;
+      border-radius: 6px;
+      border: 1px solid rgba(23, 24, 28, 0.08);
+      overflow: hidden;
+      position: relative;
+      background: #f4f4f6;
+      box-shadow: 0 16px 28px -14px rgba(68, 52, 118, 0.34);
+      transform: scale(1);
+      transition: transform 0.38s var(--ease), box-shadow 0.38s var(--ease);
+    }
+
+    .gallery-cover-btn::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(125deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0) 48%);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.35s var(--ease);
+    }
+
+    .gallery-card.is-focused .gallery-cover-btn {
+      transform: scale(1.28);
+      box-shadow: 0 22px 38px -14px rgba(56, 42, 108, 0.46);
+    }
+
+    .gallery-card.is-focused .gallery-cover-btn::after {
+      opacity: 1;
+    }
+
+    .gallery-cover-btn img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+      pointer-events: none;
+    }
+
+    .gallery-caption {
+      position: absolute;
+      top: 204px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 300px;
+      text-align: center;
+      font-size: 11px;
+      line-height: 1.4;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s var(--ease);
+    }
+
+    .gallery-card.is-focused .gallery-caption {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .gallery-cap-actions {
+      margin-top: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .gallery-play-btn {
+      padding: 3.5px 10px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: var(--ink);
+      color: var(--tooltip-fg);
+      border: 1px solid var(--ink);
+      transition: opacity 0.18s var(--ease), transform 0.18s var(--ease);
+    }
+
+    .gallery-play-btn:hover {
+      opacity: 0.88;
+    }
+
+    .delete-book-btn {
+      padding: 3.5px 9px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: rgba(23, 24, 28, 0.65);
+      border: 1px solid rgba(23, 24, 28, 0.15);
+      background: rgba(255, 255, 255, 0.78);
+      transition: color 0.18s var(--ease), border-color 0.18s var(--ease), background-color 0.18s var(--ease);
+    }
+
+    #play-delete-btn {
+      margin-top: 7px;
+    }
+
+    .delete-book-btn:hover {
+      color: #a62626;
+      border-color: rgba(166, 38, 38, 0.36);
+      background: rgba(166, 38, 38, 0.06);
+    }
+
+    .delete-book-btn.confirming {
+      color: #ffffff;
+      background: #a62626;
+      border-color: #a62626;
+      font-weight: 600;
+    }
+
+    .gallery-empty {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-align: center;
+      cursor: default;
+    }
+
+    .gallery-empty[hidden] {
+      display: none;
+    }
+
+    .gallery-empty-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .gallery-empty-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .gallery-empty-btn {
+      padding: 7px 14px;
+      border-radius: 5px;
+      border: 1px solid rgba(23, 24, 28, 0.18);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink);
+      background: #ffffff;
+      transition: border-color 0.18s var(--ease), background-color 0.18s var(--ease);
+    }
+
+    .gallery-empty-btn:hover {
+      border-color: var(--ink);
+      background: rgba(23, 24, 28, 0.04);
+    }
+
+    .gallery-cap-cat {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: rgba(23, 24, 28, 0.58);
+    }
+
+    .gallery-cap-title {
+      font-weight: 700;
+      font-size: 12px;
+      color: var(--ink);
+      margin-top: 2px;
+    }
+
+    .gallery-cap-best {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      color: rgba(23, 24, 28, 0.62);
+      margin-top: 2px;
+    }
+
+    /* Bottom-center Hint */
+    .wall-hint {
+      position: absolute;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 500;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--ink-soft);
+      white-space: nowrap;
+      pointer-events: none;
+      transition: opacity 0.28s var(--ease);
+    }
+
+    .wall-hint.hidden {
+      opacity: 0;
+    }
+
+    /* Play View (visibility: hidden when inactive disables backdrop-filter blur cost) */
+    #play-view {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.28s var(--ease), visibility 0s linear 0.28s;
+      z-index: 15;
+    }
+
+    #play-view.active {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transition: opacity 0.28s var(--ease), visibility 0s linear 0s;
+    }
+
+    .board-stage {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      top: 72px;
+      width: var(--board-size);
+      height: var(--board-size);
+    }
+
+    #puzzle-board {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 4px;
+      background: #f2f2f5;
+      box-shadow: 0 22px 44px -22px rgba(48, 38, 92, 0.38);
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity 0.22s var(--ease);
+    }
+
+    #puzzle-board.ready {
+      opacity: 1;
+    }
+
+    @keyframes tileSettle {
+      from {
+        opacity: 0.35;
+        filter: brightness(1.06);
+      }
+      to {
+        opacity: 1;
+        filter: brightness(1);
+      }
+    }
+
+    .puzzle-tile.tile-entering {
+      animation: tileSettle 0.36s var(--ease) both;
+      animation-delay: var(--tile-delay, 0ms);
+    }
+
+    .solve-glint {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(115deg, rgba(255, 255, 255, 0) 30%, rgba(255, 255, 255, 0.48) 50%, rgba(255, 255, 255, 0) 70%);
+      transform: translateX(-120%);
+      z-index: 12;
+    }
+
+    @keyframes solveGlintSweep {
+      from { transform: translateX(-120%); }
+      to { transform: translateX(120%); }
+    }
+
+    #puzzle-board.is-solved .solve-glint {
+      animation: solveGlintSweep 0.9s var(--ease) 0.12s forwards;
+    }
+
+    .puzzle-tile {
+      position: absolute;
+      top: 0;
+      left: 0;
+      border: 0;
+      padding: 0;
+      background-image: var(--art-url);
+      background-repeat: no-repeat;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.38);
+      transition: transform 0.2s var(--ease), box-shadow 0.35s var(--ease), opacity 0.35s var(--ease);
+      touch-action: none;
+    }
+
+    .puzzle-tile.is-selected {
+      box-shadow: inset 0 0 0 2.5px var(--ink), 0 8px 18px rgba(23, 24, 28, 0.28);
+      z-index: 5;
+    }
+
+    .puzzle-tile.is-dragging {
+      transition: none;
+      z-index: 8;
+      box-shadow: 0 12px 24px rgba(23, 24, 28, 0.3);
+    }
+
+    #puzzle-board.is-solved .puzzle-tile {
+      box-shadow: inset 0 0 0 0 rgba(255, 255, 255, 0);
+      cursor: default;
+    }
+
+    .blank-fill-tile {
+      position: absolute;
+      inset: 0;
+      background-image: var(--art-url);
+      background-size: 100% 100%;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.55s var(--ease);
+    }
+
+    #puzzle-board.is-solved .blank-fill-tile {
+      opacity: 1;
+    }
+
+    #peek-overlay {
+      position: absolute;
+      inset: 0;
+      border-radius: 4px;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s var(--ease);
+      z-index: 10;
+    }
+
+    #peek-overlay.visible {
+      opacity: 1;
+    }
+
+    #peek-overlay img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+    }
+
+    /* 3D Book Unfold / Refold Ghost (GPU transform FLIP, zero reflow) */
+    #unfold-ghost.book-ghost {
+      position: fixed;
+      pointer-events: none;
+      z-index: 60;
+      perspective: 1200px;
+      transform-origin: top left;
+      opacity: 0;
+      display: none;
+      --book-bg: #25262b;
+      --book-fg: #f6f3ec;
+      --book-accent: #e09f3e;
+    }
+
+    .book-stage-3d {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      transform: rotateY(-12deg) rotateX(4deg);
+      transition: transform 0.82s var(--ease);
+    }
+
+    #unfold-ghost.is-open .book-stage-3d {
+      transform: rotateY(0deg) rotateX(0deg);
+    }
+
+    .book-pages {
+      position: absolute;
+      inset: 0;
+      border-radius: 4px;
+      overflow: hidden;
+      background: #f4f4f6;
+      box-shadow: 0 22px 44px -20px rgba(48, 38, 92, 0.42);
+      transform: translateZ(0px);
+    }
+
+    .book-pages img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .book-sheen {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(120deg, rgba(255, 255, 255, 0) 28%, rgba(255, 255, 255, 0.42) 50%, rgba(255, 255, 255, 0) 72%);
+      transform: translateX(-110%);
+      transition: transform 0.78s var(--ease) 0.14s;
+      pointer-events: none;
+    }
+
+    #unfold-ghost.is-open .book-sheen {
+      transform: translateX(110%);
+    }
+
+    .book-cover-flap {
+      position: absolute;
+      inset: 0;
+      transform-origin: left center;
+      transform-style: preserve-3d;
+      transform: rotateY(0deg);
+      transition: transform 0.76s var(--ease), opacity 0.35s var(--ease);
+      z-index: 3;
+    }
+
+    #unfold-ghost.is-open .book-cover-flap {
+      transform: rotateY(-158deg);
+      opacity: 0;
+    }
+
+    .book-cover-front,
+    .book-cover-inner {
+      position: absolute;
+      inset: 0;
+      border-radius: 3px 4px 4px 3px;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+
+    .book-cover-front {
+      background: var(--book-bg);
+      color: var(--book-fg);
+      padding: 12% 10%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow:
+        inset 3px 0 6px rgba(255, 255, 255, 0.18),
+        inset -2px 0 6px rgba(0, 0, 0, 0.18),
+        0 14px 28px rgba(23, 24, 28, 0.25);
+    }
+
+    .book-cover-band {
+      width: 42%;
+      height: 6px;
+      border-radius: 2px;
+      background: var(--book-accent);
+      opacity: 0.9;
+    }
+
+    .book-cover-title {
+      font-family: var(--font-ui);
+      font-weight: 800;
+      font-size: 16px;
+      line-height: 0.95;
+      letter-spacing: -0.03em;
+      text-transform: uppercase;
+      opacity: 0.92;
+      overflow: hidden;
+    }
+
+    .book-cover-inner {
+      background: #f5f2eb;
+      transform: rotateY(180deg);
+      border: 1px solid rgba(23, 24, 28, 0.08);
+    }
+
+    .book-spine-face {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 14px;
+      background: var(--book-bg);
+      border-radius: 2px 0 0 2px;
+      transform-origin: left center;
+      transform: rotateY(-88deg);
+      opacity: 0.95;
+      transition: opacity 0.4s var(--ease);
+    }
+
+    #unfold-ghost.is-open .book-spine-face {
+      opacity: 0;
+    }
+
+    /* Title Block (Bottom Left of Wall, compact to highlight large puzzle board) */
+    .play-title-block {
+      position: absolute;
+      left: 28px;
+      bottom: 24px;
+      max-width: 232px;
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.42s var(--ease) 0.18s, transform 0.42s var(--ease) 0.18s;
+    }
+
+    #play-view.active .play-title-block {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .play-category {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 500;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--ink-soft);
+      margin-bottom: 5px;
+    }
+
+    .play-title {
+      margin: 0;
+      font-size: 30px;
+      font-weight: 800;
+      line-height: 0.94;
+      letter-spacing: -0.04em;
+      text-transform: uppercase;
+      color: var(--ink);
+      word-break: break-word;
+    }
+
+    .play-meta {
+      margin-top: 8px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: rgba(23, 24, 28, 0.65);
+    }
+
+    /* Puzzle Control Card (Bottom Right, compact frosted glass, width 228px) */
+    .control-card {
+      position: absolute;
+      right: 28px;
+      bottom: 24px;
+      width: 228px;
+      padding: 11px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.68);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(23, 24, 28, 0.13);
+      box-shadow: 0 10px 26px -14px rgba(23, 24, 28, 0.18);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      opacity: 0;
+      transform: translateY(12px);
+      transition: opacity 0.42s var(--ease) 0.24s, transform 0.42s var(--ease) 0.24s;
+    }
+
+    #play-view.active .control-card {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .control-top {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .peek-thumb-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: 5px;
+      overflow: hidden;
+      flex: 0 0 auto;
+      border: 1px solid rgba(23, 24, 28, 0.16);
+      position: relative;
+      transition: transform 0.18s var(--ease);
+    }
+
+    .peek-thumb-btn:hover {
+      transform: scale(1.04);
+    }
+
+    .peek-thumb-btn img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+    }
+
+    .peek-badge {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 1px 0;
+      background: rgba(23, 24, 28, 0.78);
+      color: var(--tooltip-fg);
+      font-family: var(--font-mono);
+      font-size: 7.5px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-align: center;
+      text-transform: uppercase;
+      pointer-events: none;
+    }
+
+    .control-metrics {
+      display: flex;
+      flex: 1;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .metric-col {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .metric-label {
+      font-family: var(--font-mono);
+      font-size: 8.5px;
+      font-weight: 500;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--ink-soft);
+    }
+
+    .metric-val {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+      color: var(--ink);
+    }
+
+    .control-row {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+    }
+
+    .ctrl-pill {
+      flex: 1;
+      height: 28px;
+      border-radius: 5px;
+      border: 1px solid rgba(23, 24, 28, 0.16);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink);
+      background: rgba(255, 255, 255, 0.78);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background-color 0.16s var(--ease), color 0.16s var(--ease), border-color 0.16s var(--ease);
+    }
+
+    .ctrl-pill:hover {
+      background: #ffffff;
+      border-color: var(--ink);
+    }
+
+    .ctrl-pill.is-active {
+      background: var(--ink);
+      color: var(--tooltip-fg);
+      border-color: var(--ink);
+    }
+
+    .ctrl-compact-only {
+      display: none;
+    }
+
+    /* The Shelf (44 Spines standing on y = 780, tops around 669..679, x: 420..1226) */
+    #shelf-wrap {
+      position: absolute;
+      left: var(--shelf-left);
+      top: 632px;
+      width: var(--shelf-w);
+      height: 150px;
+      z-index: 25;
+      overflow: visible;
+    }
+
+    .shelf-spines {
+      position: absolute;
+      left: 0;
+      bottom: 2px;
+      display: flex;
+      align-items: flex-end;
+      gap: 0.9px;
+      height: 146px;
+    }
+
+    .spine-btn {
+      position: relative;
+      width: 17.4px;
+      flex: 0 0 17.4px;
+      border-radius: 2px 2px 1px 1px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 2px;
+      transform-origin: bottom center;
+      transform: rotate(var(--tilt, 0deg)) translateY(0px);
+      transition: transform 0.28s var(--ease), filter 0.25s var(--ease), box-shadow 0.28s var(--ease);
+      box-shadow:
+        inset 1px 0 0 rgba(255, 255, 255, 0.25),
+        inset -1px 0 0 rgba(0, 0, 0, 0.12),
+        0 2px 5px rgba(23, 24, 28, 0.14);
+    }
+
+    .spine-btn:hover,
+    .spine-btn:focus-visible {
+      transform: rotate(0deg) translateY(-12px);
+      z-index: 5;
+      box-shadow:
+        inset 1px 0 0 rgba(255, 255, 255, 0.3),
+        0 10px 16px -6px rgba(23, 24, 28, 0.28);
+    }
+
+    .spine-btn.is-neighbor-left {
+      transform: rotate(-1.1deg) translateY(-4px);
+    }
+
+    .spine-btn.is-neighbor-right {
+      transform: rotate(1.1deg) translateY(-4px);
+    }
+
+    .spine-btn.is-nudge-left {
+      transform: rotate(-2.2deg) translateY(-2px);
+    }
+
+    .spine-btn.is-nudge-right {
+      transform: rotate(2.2deg) translateY(-2px);
+    }
+
+    .spine-btn.is-pulled {
+      transform: rotate(0deg) translateY(-34px);
+      filter: brightness(0.76);
+      z-index: 6;
+    }
+
+    .spine-btn.is-pulled::after {
+      content: "";
+      position: absolute;
+      left: 2px;
+      right: 2px;
+      bottom: -34px;
+      height: 5px;
+      border-radius: 50%;
+      background: rgba(23, 24, 28, 0.16);
+      filter: blur(2px);
+      pointer-events: none;
+    }
+
+    .spine-btn.is-upload {
+      background: #17181c;
+      color: #f6f3ec;
+      height: 111px;
+    }
+
+    .spine-plus {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1;
+    }
+
+    .spine-band {
+      width: 11px;
+      height: 4px;
+      border-radius: 1px;
+      opacity: 0.72;
+    }
+
+    .spine-label-vert {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      font-family: var(--font-mono);
+      font-size: 6.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      opacity: 0.72;
+      max-height: 68px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+
+    .spine-solved-dot {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: currentColor;
+      opacity: 0.85;
+    }
+
+    /* Unified Foreground Oak Wood Table (pot + 44 books + lit lamp share one continuous table) */
+    .unified-wood-table {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    .compact-wood-ledge {
+      display: none;
+      position: absolute;
+      top: 780px;
+      height: 18px;
+      background: linear-gradient(180deg, #e0bd95 0%, #c69b6c 45%, #a5794d 100%);
+      border-top: 1px solid rgba(110, 74, 38, 0.28);
+      border-bottom: 1px solid rgba(75, 48, 22, 0.22);
+      box-shadow: 0 16px 30px -10px rgba(45, 28, 12, 0.28);
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    /* Dark Floating Tooltip */
+    #spine-tooltip {
+      position: fixed;
+      left: 0;
+      top: 0;
+      transform: translate(-50%, -100%);
+      background: var(--tooltip-bg);
+      color: var(--tooltip-fg);
+      padding: 6px 10px;
+      border-radius: 5px;
+      pointer-events: none;
+      opacity: 0;
+      z-index: 90;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(23, 24, 28, 0.24);
+      transition: opacity 0.15s var(--ease);
+    }
+
+    #spine-tooltip.visible {
+      opacity: 1;
+    }
+
+    .tooltip-title {
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.25;
+    }
+
+    .tooltip-sub {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      opacity: 0.72;
+      margin-top: 2px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    /* Drag & Drop Overlay */
+    #drop-overlay {
+      position: absolute;
+      inset: 14px;
+      border: 1.5px dashed var(--ink);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.88);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 50;
+      transition: opacity 0.18s var(--ease);
+    }
+
+    #drop-overlay.visible {
+      opacity: 1;
+    }
+
+    .drop-title {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .drop-sub {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-soft);
+    }
+
+    /* Status Toast */
+    #status-toast {
+      position: absolute;
+      left: 50%;
+      top: 66px;
+      transform: translate(-50%, -6px);
+      background: var(--tooltip-bg);
+      color: var(--tooltip-fg);
+      padding: 6px 12px;
+      border-radius: 5px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.04em;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 80;
+      transition: opacity 0.2s var(--ease), transform 0.2s var(--ease);
+    }
+
+    #status-toast.visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
+    /* Responsive Rules (< 700 visible canvas px) */
+    #scene-canvas[data-compact="true"] .wall-header {
+      top: 16px;
+      left: 16px;
+      right: 16px;
+    }
+
+    #scene-canvas[data-compact="true"] .player-avatar {
+      width: 28px;
+      height: 28px;
+      font-size: 10px;
+    }
+
+    #scene-canvas[data-compact="true"] .player-name-btn,
+    #scene-canvas[data-compact="true"] .player-name-input {
+      font-size: 14px;
+    }
+
+    #scene-canvas[data-compact="true"] .header-stats,
+    #scene-canvas[data-compact="true"] .header-clock,
+    #scene-canvas[data-compact="true"] .header-divider {
+      display: none;
+    }
+
+    #scene-canvas[data-compact="true"] .header-right {
+      gap: 0;
+    }
+
+    #scene-canvas[data-compact="true"] .view-toggle {
+      top: 2px;
+    }
+
+    #scene-canvas[data-compact="true"] .board-stage {
+      --board-size: min(368px, calc(var(--visible-wall-w) - 32px));
+      left: 50%;
+      transform: translateX(-50%);
+      top: 68px;
+    }
+
+    #scene-canvas[data-compact="true"] .gallery-card {
+      width: 136px;
+      margin: 0 6px;
+    }
+
+    #scene-canvas[data-compact="true"] .gallery-card.is-focused {
+      margin: 0 26px;
+    }
+
+    #scene-canvas[data-compact="true"] .gallery-cover-btn {
+      width: 136px;
+      height: 136px;
+    }
+
+    #scene-canvas[data-compact="true"] .gallery-card.is-focused .gallery-cover-btn {
+      transform: scale(1.22);
+    }
+
+    #scene-canvas[data-compact="true"] .gallery-caption {
+      top: 178px;
+      width: 250px;
+    }
+
+    #scene-canvas[data-compact="true"] .play-title-block {
+      left: 16px;
+      bottom: 14px;
+      max-width: 54%;
+    }
+
+    #scene-canvas[data-compact="true"] .play-title {
+      font-size: 22px;
+    }
+
+    #scene-canvas[data-compact="true"] .control-card {
+      right: 16px;
+      bottom: 14px;
+      width: auto;
+      min-width: 144px;
+      padding: 7px;
+      gap: 5px;
+    }
+
+    #scene-canvas[data-compact="true"] .ctrl-pill {
+      height: 28px;
+      font-size: 9.5px;
+    }
+
+    #scene-canvas[data-compact="true"] .control-full-only,
+    #scene-canvas[data-compact="true"] .peek-thumb-btn {
+      display: none;
+    }
+
+    #scene-canvas[data-compact="true"] .ctrl-compact-only {
+      display: flex;
+    }
+
+    #scene-canvas[data-compact="true"] .ctrl-compact-col {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    #scene-canvas[data-compact="true"] .room-parallax-mid,
+    #scene-canvas[data-compact="true"] .unified-wood-table {
+      display: none;
+    }
+
+    #scene-canvas[data-compact="true"] .compact-wood-ledge {
+      display: block;
+      left: var(--visible-wall-left);
+      width: var(--visible-wall-w);
+    }
+
+    #scene-canvas[data-compact="true"] #shelf-wrap {
+      left: var(--visible-wall-left);
+      width: var(--visible-wall-w);
+      overflow-x: auto;
+      overflow-y: visible;
+      scrollbar-width: none;
+      padding: 0 16px;
+      transform: none;
+    }
+
+    #scene-canvas[data-compact="true"] #shelf-wrap::-webkit-scrollbar {
+      display: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .bg-sparkles {
+        display: none;
+      }
+
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="viewport-stage">
+    <div id="scene-canvas" data-compact="false">
+      <div class="room-parallax-far" aria-hidden="true">
+        <div class="room-backdrop"></div>
+        <svg class="room-sun-shafts" viewBox="0 0 1648 941" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="sun-beam-1" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#fff9ee" stop-opacity="0.72"/>
+              <stop offset="65%" stop-color="#f7f5f0" stop-opacity="0.18"/>
+              <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+            </linearGradient>
+            <linearGradient id="sun-beam-2" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#f4f2ec" stop-opacity="0.45"/>
+              <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <polygon points="0,0 440,0 980,740 310,740" fill="url(#sun-beam-1)"/>
+          <polygon points="520,0 790,0 1320,660 960,660" fill="url(#sun-beam-2)"/>
+        </svg>
+        <div class="wall-architectural-frame"></div>
+        <div class="room-floor-line"></div>
+      </div>
+
+      <div class="room-parallax-mid" aria-hidden="true">
+        <!-- Left architectural window jamb (parallax background behind unified table) -->
+        <svg class="room-prop-left" viewBox="0 0 228 920" fill="none">
+          <rect x="0" y="0" width="22" height="920" fill="#e5e5ea" opacity="0.65"/>
+          <rect x="22" y="0" width="2" height="920" fill="#17181c" opacity="0.06"/>
+        </svg>
+
+        <!-- Right gallery pilaster (parallax background behind unified table) -->
+        <svg class="room-prop-right" viewBox="0 0 310 920" fill="none">
+          <rect x="266" y="0" width="44" height="920" fill="#e6e6eb" opacity="0.55"/>
+          <rect x="265" y="0" width="1.5" height="920" fill="#17181c" opacity="0.06"/>
+        </svg>
+      </div>
+
+      <svg class="sr-only" aria-hidden="true">
+        <symbol id="sparkle-star" viewBox="0 0 24 24">
+          <path d="M12 1 L14.2 9.8 L23 12 L14.2 14.2 L12 23 L9.8 14.2 L1 12 L9.8 9.8 Z" fill="currentColor"/>
+        </symbol>
+      </svg>
+
+      <div class="bg-sparkles" aria-hidden="true">
+        <!-- Upper-left sunlit area -->
+        <span class="bg-sparkle" style="--sx:6%;--sy:13%;--ss:12px;--sd:5.2s;--sdel:-1.1s;--sp-max:0.68;--sc:#dfb152;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle is-dot" style="--sx:9%;--sy:22%;--ss:5px;--sd:4.1s;--sdel:-2.4s;--sp-max:0.5;--sc:#d8a341;"></span>
+        <span class="bg-sparkle" style="--sx:11%;--sy:34%;--ss:10px;--sd:6.2s;--sdel:-4.3s;--sp-max:0.58;--sc:#e8bd63;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle" style="--sx:14%;--sy:16%;--ss:8px;--sd:4.6s;--sdel:-0.5s;--sp-max:0.54;--sc:#d49b39;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle is-dot" style="--sx:7%;--sy:46%;--ss:4px;--sd:3.9s;--sdel:-3.1s;--sp-max:0.46;--sc:#dfb152;"></span>
+        <span class="bg-sparkle" style="--sx:13%;--sy:54%;--ss:11px;--sd:5.8s;--sdel:-2.2s;--sp-max:0.6;--sc:#e4b558;"><svg><use href="#sparkle-star"/></svg></span>
+
+        <!-- Upper gallery periphery -->
+        <span class="bg-sparkle" style="--sx:33%;--sy:9%;--ss:9px;--sd:6.4s;--sdel:-1.8s;--sp-max:0.44;--sc:#dfb152;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle is-dot" style="--sx:44%;--sy:7%;--ss:4px;--sd:4.8s;--sdel:-3.6s;--sp-max:0.42;--sc:#d49b39;"></span>
+        <span class="bg-sparkle" style="--sx:58%;--sy:8%;--ss:10px;--sd:5.5s;--sdel:-0.9s;--sp-max:0.46;--sc:#e8bd63;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle is-dot" style="--sx:67%;--sy:12%;--ss:5px;--sd:4.3s;--sdel:-2.7s;--sp-max:0.44;--sc:#dfb152;"></span>
+
+        <!-- Warm right lit-lamp halo area -->
+        <span class="bg-sparkle" style="--sx:80%;--sy:22%;--ss:11px;--sd:4.7s;--sdel:-1.4s;--sp-max:0.7;--sc:#e5b454;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle is-dot" style="--sx:86%;--sy:29%;--ss:5px;--sd:3.8s;--sdel:-2.9s;--sp-max:0.55;--sc:#d9a13b;"></span>
+        <span class="bg-sparkle" style="--sx:91%;--sy:38%;--ss:14px;--sd:5.6s;--sdel:-0.4s;--sp-max:0.74;--sc:#ebc066;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle" style="--sx:82%;--sy:46%;--ss:9px;--sd:4.2s;--sdel:-3.8s;--sp-max:0.66;--sc:#dfa944;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle is-dot" style="--sx:88%;--sy:52%;--ss:5px;--sd:4.9s;--sdel:-1.7s;--sp-max:0.58;--sc:#e5b454;"></span>
+        <span class="bg-sparkle" style="--sx:79%;--sy:59%;--ss:13px;--sd:5.1s;--sdel:-4.5s;--sp-max:0.76;--sc:#edc26a;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle" style="--sx:90%;--sy:63%;--ss:10px;--sd:4.4s;--sdel:-2.1s;--sp-max:0.72;--sc:#dfa944;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle is-dot" style="--sx:84%;--sy:67%;--ss:4px;--sd:3.9s;--sdel:-0.8s;--sp-max:0.62;--sc:#d9a13b;"></span>
+        <span class="bg-sparkle" style="--sx:87%;--sy:73%;--ss:12px;--sd:6.0s;--sdel:-3.3s;--sp-max:0.68;--sc:#ebc066;"><svg><use href="#sparkle-star"/></svg></span>
+        <span class="bg-sparkle is-dot" style="--sx:92%;--sy:71%;--ss:5px;--sd:4.6s;--sdel:-5.1s;--sp-max:0.54;--sc:#dfb152;"></span>
+      </div>
+
+      <main id="wall" aria-label="Dinding galeri puzzle">
+        <header class="wall-header">
+          <div class="header-left">
+            <div id="player-avatar" class="player-avatar" aria-hidden="true">P</div>
+            <div class="player-meta">
+              <button id="player-name-btn" class="player-name-btn" type="button" title="Klik untuk ubah nama pemain">Pemain</button>
+              <div class="header-actions">
+                <button id="header-upload-btn" class="action-link" type="button">Upload Foto</button>
+                <span aria-hidden="true">/</span>
+                <button id="header-reset-btn" class="action-link" type="button">Reset Skor</button>
+                <span id="header-restore-sep" aria-hidden="true" hidden>/</span>
+                <button id="header-restore-btn" class="action-link" type="button" hidden>Pulihkan</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="view-toggle" role="tablist" aria-label="Mode tampilan">
+            <button id="tab-gallery" class="view-toggle-btn" role="tab" aria-selected="true" type="button">Gallery</button>
+            <button id="tab-play" class="view-toggle-btn" role="tab" aria-selected="false" type="button">Play</button>
+          </div>
+
+          <div class="header-right">
+            <div class="header-stats" aria-live="polite">
+              <span id="solved-count">0 Solved</span>
+              <span id="collection-count" class="header-stats-sub">43 Koleksi</span>
+            </div>
+            <div class="header-clock" aria-label="Jam dan tanggal saat ini">
+              <span id="clock-time" class="clock-time">00:00</span>
+              <span id="clock-date" class="clock-date">Thursday 17 December</span>
+            </div>
+            <div class="header-audio-wrap">
+              <div class="header-divider" aria-hidden="true"></div>
+              <button id="mute-btn" class="audio-btn" type="button" aria-label="Matikan suara" aria-pressed="false" title="Suara Aktif">
+                <svg id="audio-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                  <path id="audio-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  <path id="audio-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                  <line id="audio-mute-line" x1="22" y1="2" x2="2" y2="22" style="display:none;"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <section id="gallery-view" aria-label="Galeri cover puzzle">
+          <div id="gallery-track" class="gallery-track"></div>
+          <div id="gallery-empty" class="gallery-empty" hidden>
+            <div class="gallery-empty-title">Belum ada buku puzzle di rak.</div>
+            <div class="gallery-empty-actions">
+              <button id="empty-upload-btn" class="gallery-empty-btn" type="button">Upload Foto</button>
+              <button id="empty-restore-btn" class="gallery-empty-btn" type="button" hidden>Pulihkan Koleksi</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="play-view" aria-label="Papan permainan puzzle" aria-hidden="true">
+          <div id="board-stage" class="board-stage">
+            <div id="puzzle-board" role="grid" aria-label="Kepingan puzzle"></div>
+            <div id="peek-overlay" aria-hidden="true">
+              <img id="peek-img" alt="">
+            </div>
+          </div>
+
+          <div class="play-title-block">
+            <div id="play-category" class="play-category">PRESET</div>
+            <h1 id="play-title" class="play-title">ARCO BIANCO</h1>
+            <div id="play-meta" class="play-meta">3×3 · 9 PCS · UNSOLVED</div>
+            <button id="play-delete-btn" class="delete-book-btn" type="button">Hapus Buku</button>
+          </div>
+
+          <aside class="control-card" aria-label="Kontrol permainan puzzle">
+            <div class="control-top">
+              <button id="peek-thumb-btn" class="peek-thumb-btn" type="button" title="Tahan untuk mengintip gambar utuh" aria-label="Intip gambar utuh">
+                <img id="peek-thumb-img" alt="">
+                <span class="peek-badge" aria-hidden="true">PEEK</span>
+              </button>
+              <div class="control-metrics">
+                <div class="metric-col">
+                  <span class="metric-label">Moves</span>
+                  <span id="moves-val" class="metric-val">0</span>
+                </div>
+                <div class="metric-col">
+                  <span class="metric-label">Timer</span>
+                  <span id="timer-val" class="metric-val">00:00</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="control-row control-full-only" role="group" aria-label="Ukuran grid">
+              <button class="ctrl-pill grid-btn is-active" data-grid="3" type="button">3×3</button>
+              <button class="ctrl-pill grid-btn" data-grid="4" type="button">4×4</button>
+              <button class="ctrl-pill grid-btn" data-grid="5" type="button">5×5</button>
+            </div>
+
+            <div class="control-row control-full-only" role="group" aria-label="Mode puzzle">
+              <button class="ctrl-pill mode-btn is-active" data-mode="sliding" type="button">Sliding</button>
+              <button class="ctrl-pill mode-btn" data-mode="swap" type="button">Swap</button>
+            </div>
+
+            <div class="control-row control-full-only">
+              <button id="shuffle-btn" class="ctrl-pill" type="button">Shuffle</button>
+              <button id="random-btn" class="ctrl-pill" type="button" title="Pilih gambar acak">Surprise Me</button>
+            </div>
+
+            <div class="ctrl-compact-only ctrl-compact-col">
+              <button id="compact-shuffle-btn" class="ctrl-pill" type="button">Shuffle</button>
+              <button id="compact-grid-btn" class="ctrl-pill" type="button">Grid 3×3</button>
+              <button id="compact-peek-btn" class="ctrl-pill" type="button">Peek</button>
+            </div>
+          </aside>
+        </section>
+
+        <p id="wall-hint" class="wall-hint">Pilih gambar dari rak atau unggah fotomu</p>
+
+        <div id="drop-overlay" aria-hidden="true">
+          <div class="drop-title">Lepas gambar di dinding</div>
+          <div class="drop-sub">JPG, PNG, WEBP · Maksimal 5 MB · Auto crop 1:1</div>
+        </div>
+
+        <div id="status-toast" role="status" aria-live="polite"></div>
+      </main>
+
+      <section id="shelf-wrap" aria-label="Rak koleksi 44 bingkai puzzle">
+        <div id="shelf-spines" class="shelf-spines"></div>
+      </section>
+      <div class="unified-wood-table" aria-hidden="true">
+        <svg viewBox="0 0 1600 893" fill="none">
+          <defs>
+            <linearGradient id="wood-top" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#e4c59e"/>
+              <stop offset="50%" stop-color="#d7b184"/>
+              <stop offset="100%" stop-color="#c99e6f"/>
+            </linearGradient>
+            <linearGradient id="wood-front" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#c99d6e"/>
+              <stop offset="55%" stop-color="#b58758"/>
+              <stop offset="100%" stop-color="#9e7144"/>
+            </linearGradient>
+            <linearGradient id="wood-leg" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#b88c5e"/>
+              <stop offset="55%" stop-color="#9c7246"/>
+              <stop offset="100%" stop-color="#845d36"/>
+            </linearGradient>
+            <linearGradient id="pot-grad" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#f4eee5"/>
+              <stop offset="55%" stop-color="#e6dcd1"/>
+              <stop offset="100%" stop-color="#d1c3b5"/>
+            </linearGradient>
+            <radialGradient id="lamp-halo-r" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#ffdf8e" stop-opacity="0.46"/>
+              <stop offset="45%" stop-color="#ffeab3" stop-opacity="0.2"/>
+              <stop offset="100%" stop-color="#fff8e3" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="lamp-cone-r" x1="0.5" y1="0" x2="0.5" y2="1">
+              <stop offset="0%" stop-color="#ffe39c" stop-opacity="0.38"/>
+              <stop offset="65%" stop-color="#ffefc4" stop-opacity="0.16"/>
+              <stop offset="100%" stop-color="#fff5d8" stop-opacity="0"/>
+            </linearGradient>
+            <linearGradient id="shade-lit-r" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#fffbef"/>
+              <stop offset="55%" stop-color="#ffefc8"/>
+              <stop offset="100%" stop-color="#f7d794"/>
+            </linearGradient>
+            <radialGradient id="table-glow-r" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#ffe6a6" stop-opacity="0.58"/>
+              <stop offset="100%" stop-color="#ffe6a6" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="table-drop-shadow" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#3c2612" stop-opacity="0.18"/>
+              <stop offset="100%" stop-color="#3c2612" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+
+          <!-- Ambient warm lamp halo on the right -->
+          <circle cx="1345" cy="592" r="144" fill="url(#lamp-halo-r)"/>
+          <polygon points="1303,624 1387,624 1438,780 1252,780" fill="url(#lamp-cone-r)"/>
+
+          <!-- Single continuous warm oak wood table (pot + 44 books + lit lamp) -->
+          <rect x="170" y="806" width="1260" height="24" fill="url(#table-drop-shadow)"/>
+          <polygon points="204,806 218,806 196,893 184,893" fill="url(#wood-leg)"/>
+          <polygon points="452,806 465,806 456,893 444,893" fill="url(#wood-leg)"/>
+          <polygon points="1135,806 1148,806 1156,893 1144,893" fill="url(#wood-leg)"/>
+          <polygon points="1382,806 1396,806 1416,893 1404,893" fill="url(#wood-leg)"/>
+          <rect x="176" y="804" width="1248" height="9" fill="#926940"/>
+
+          <!-- Long oak tabletop surface & beveled front edge -->
+          <polygon points="152,774 1448,774 1464,784 136,784" fill="url(#wood-top)"/>
+          <rect x="136" y="784" width="1328" height="22" rx="2" fill="url(#wood-front)"/>
+          <line x1="154" y1="774" x2="1446" y2="774" stroke="#f3dcc0" stroke-width="1" opacity="0.7"/>
+          <line x1="168" y1="790" x2="1120" y2="790" stroke="#e9cda9" stroke-width="1" opacity="0.45"/>
+          <line x1="420" y1="796" x2="1430" y2="796" stroke="#8a5e35" stroke-width="1" opacity="0.32"/>
+
+          <!-- Subtle shadow under the 44 puzzle books (x: 420..1226) -->
+          <ellipse cx="823" cy="781" rx="406" ry="3.5" fill="#4b3016" opacity="0.16"/>
+
+          <!-- Left ceramic planter & olive/sage botanicals on the same wood tabletop -->
+          <g class="table-decor-left">
+            <ellipse cx="272" cy="781" rx="40" ry="4.5" fill="#4b3016" opacity="0.22"/>
+            <path d="M236 702 H308 L299 775 C298 779 294 781 288 781 H256 C250 781 246 779 245 775 Z" fill="url(#pot-grad)"/>
+            <rect x="233" y="694" width="78" height="9" rx="3" fill="#f8f3ec"/>
+            <line x1="235" y1="703" x2="309" y2="703" stroke="#b9aa99" stroke-width="1" opacity="0.45"/>
+            <path d="M271 694 Q266 638 242 586 Q228 558 238 524" stroke="#6e7d67" stroke-width="2.8" stroke-linecap="round"/>
+            <path d="M262 632 Q288 594 306 554" stroke="#75866e" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M250 606 Q222 574 202 538" stroke="#75866e" stroke-width="2.1" stroke-linecap="round"/>
+            <ellipse cx="234" cy="552" rx="14" ry="6.2" transform="rotate(-34 234 552)" fill="#7b9174"/>
+            <ellipse cx="248" cy="528" rx="13" ry="5.8" transform="rotate(22 248 528)" fill="#93a88b"/>
+            <ellipse cx="212" cy="566" rx="14" ry="6" transform="rotate(-48 212 566)" fill="#647a5e"/>
+            <ellipse cx="294" cy="570" rx="15" ry="6.5" transform="rotate(34 294 570)" fill="#7b9174"/>
+            <ellipse cx="280" cy="606" rx="14" ry="5.8" transform="rotate(-22 280 606)" fill="#93a88b"/>
+            <ellipse cx="238" cy="624" rx="13" ry="5.5" transform="rotate(26 238 624)" fill="#647a5e"/>
+          </g>
+
+          <!-- Right warmly lit table lamp on the same wood tabletop -->
+          <g class="table-decor-right">
+            <ellipse cx="1345" cy="781" rx="82" ry="5.5" fill="url(#table-glow-r)"/>
+            <ellipse cx="1345" cy="781" rx="28" ry="3.5" fill="#4b3016" opacity="0.2"/>
+            <rect x="1342" y="624" width="6" height="146" rx="2" fill="#b49566"/>
+            <path d="M1318 777 C1318 771 1328 768 1345 768 C1362 768 1372 771 1372 777 L1372 781 L1318 781 Z" fill="#9b7c50"/>
+            <ellipse cx="1345" cy="624" rx="14" ry="4" fill="#fff7db" opacity="0.92"/>
+            <circle cx="1345" cy="622" r="7" fill="#ffd87a" opacity="0.92"/>
+            <path d="M1317 554 H1373 L1393 624 H1297 Z" fill="url(#shade-lit-r)" stroke="#e5c88c" stroke-width="1"/>
+            <line x1="1317" y1="554" x2="1373" y2="554" stroke="#c5a46c" stroke-width="2" stroke-linecap="round"/>
+            <line x1="1297" y1="624" x2="1393" y2="624" stroke="#d5b374" stroke-width="1.5" stroke-linecap="round"/>
+          </g>
+        </svg>
+      </div>
+      <div class="compact-wood-ledge" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <div id="unfold-ghost" class="book-ghost" aria-hidden="true">
+    <div class="book-stage-3d">
+      <div class="book-pages">
+        <img id="unfold-ghost-img" alt="">
+        <div class="book-sheen"></div>
+      </div>
+      <div id="unfold-cover-flap" class="book-cover-flap">
+        <div class="book-cover-front">
+          <div id="unfold-cover-band" class="book-cover-band"></div>
+          <div id="unfold-cover-title" class="book-cover-title"></div>
+        </div>
+        <div class="book-cover-inner"></div>
+      </div>
+      <div class="book-spine-face"></div>
+    </div>
+  </div>
+
+  <div id="spine-tooltip" role="tooltip" aria-hidden="true">
+    <div id="tooltip-title" class="tooltip-title"></div>
+    <div id="tooltip-sub" class="tooltip-sub"></div>
+  </div>
+
+  <input id="file-input" class="sr-only" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+
+  <script>
+    const CANVAS_W = 1600;
+    const CANVAS_H = 893;
+    const WALL_LEFT = 240;
+    const WALL_RIGHT = 1265;
+    const COMPACT_THRESHOLD = 700;
+    const STORAGE_KEY = 'puzzle_wall_v2';
+    const MAX_FILE_BYTES = 5 * 1024 * 1024;
+    const TOTAL_SHELF_SPINES = 44;
+
+    /* ============================================================
+     * Pure Puzzle Core (exposed on window.__PUZZLE_CORE__ for tests)
+     * ============================================================ */
+    function countInversions(tiles, blankValue) {
+      let inversions = 0;
+      for (let i = 0; i < tiles.length; i++) {
+        const a = tiles[i];
+        if (a === blankValue) continue;
+        for (let j = i + 1; j < tiles.length; j++) {
+          const b = tiles[j];
+          if (b === blankValue) continue;
+          if (a > b) inversions++;
+        }
+      }
+      return inversions;
+    }
+
+    function isSolvable(tiles, gridSize) {
+      const total = gridSize * gridSize;
+      if (!Array.isArray(tiles) || tiles.length !== total) return false;
+      const blankValue = total - 1;
+      const blankIndex = tiles.indexOf(blankValue);
+      if (blankIndex === -1) return false;
+
+      const inversions = countInversions(tiles, blankValue);
+      if (gridSize % 2 === 1) {
+        return inversions % 2 === 0;
+      }
+      const blankRowFromBottom = gridSize - Math.floor(blankIndex / gridSize);
+      return (inversions + blankRowFromBottom) % 2 === 1;
+    }
+
+    function isSolved(tiles) {
+      for (let i = 0; i < tiles.length; i++) {
+        if (tiles[i] !== i) return false;
+      }
+      return tiles.length > 0;
+    }
+
+    function shuffleArray(arr, rng) {
+      const copy = arr.slice();
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const tmp = copy[i];
+        copy[i] = copy[j];
+        copy[j] = tmp;
+      }
+      return copy;
+    }
+
+    function createSolvableShuffle(gridSize, rng = Math.random) {
+      const total = gridSize * gridSize;
+      const base = Array.from({ length: total }, (_, i) => i);
+      const blankValue = total - 1;
+
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const candidate = shuffleArray(base, rng);
+        if (!isSolvable(candidate, gridSize)) {
+          const first = candidate[0] !== blankValue ? 0 : 1;
+          const second = candidate[1] !== blankValue && first !== 1 ? 1 : 2;
+          const tmp = candidate[first];
+          candidate[first] = candidate[second];
+          candidate[second] = tmp;
+        }
+        if (!isSolved(candidate) && isSolvable(candidate, gridSize)) {
+          return candidate;
+        }
+      }
+      // Deterministic solvable fallback if RNG keeps hitting solved state
+      const fallback = base.slice();
+      const idxA = total - 3;
+      const idxB = total - 2;
+      const idxC = total - 4;
+      [fallback[idxC], fallback[idxA], fallback[idxB]] = [fallback[idxA], fallback[idxB], fallback[idxC]];
+      return fallback;
+    }
+
+    function createSwapShuffle(gridSize, rng = Math.random) {
+      const total = gridSize * gridSize;
+      const base = Array.from({ length: total }, (_, i) => i);
+      for (let attempt = 0; attempt < 15; attempt++) {
+        const candidate = shuffleArray(base, rng);
+        if (!isSolved(candidate)) return candidate;
+      }
+      const fallback = base.slice();
+      [fallback[0], fallback[1]] = [fallback[1], fallback[0]];
+      return fallback;
+    }
+
+    function canSlideTile(tilePos, blankPos, gridSize) {
+      if (tilePos < 0 || blankPos < 0) return false;
+      const total = gridSize * gridSize;
+      if (tilePos >= total || blankPos >= total) return false;
+      const r1 = Math.floor(tilePos / gridSize);
+      const c1 = tilePos % gridSize;
+      const r2 = Math.floor(blankPos / gridSize);
+      const c2 = blankPos % gridSize;
+      return Math.abs(r1 - r2) + Math.abs(c1 - c2) === 1;
+    }
+
+    function applySlideMove(tiles, tilePos, gridSize) {
+      const blankValue = gridSize * gridSize - 1;
+      const blankPos = tiles.indexOf(blankValue);
+      if (!canSlideTile(tilePos, blankPos, gridSize)) return null;
+      const next = tiles.slice();
+      next[blankPos] = next[tilePos];
+      next[tilePos] = blankValue;
+      return { tiles: next, movedToPos: blankPos, snapped: next[blankPos] === blankPos };
+    }
+
+    function applySwapMove(tiles, posA, posB) {
+      if (posA === posB || posA < 0 || posB < 0 || posA >= tiles.length || posB >= tiles.length) {
+        return null;
+      }
+      const next = tiles.slice();
+      const tmp = next[posA];
+      next[posA] = next[posB];
+      next[posB] = tmp;
+      const snapped = next[posA] === posA || next[posB] === posB;
+      return { tiles: next, snapped };
+    }
+
+    function formatTime(totalSeconds) {
+      const sec = Math.max(0, Math.floor(totalSeconds));
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    function validateUploadFile(file) {
+      if (!file) return { ok: false, error: 'File tidak ditemukan.' };
+      const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+      const name = (file.name || '').toLowerCase();
+      const extOk = /\.(jpe?g|png|webp)$/i.test(name);
+      const typeOk = file.type ? allowedTypes.has(file.type) : extOk;
+      if (!typeOk && !extOk) {
+        return { ok: false, error: 'Format harus JPG, PNG, atau WEBP.' };
+      }
+      if (typeof file.size === 'number' && file.size > MAX_FILE_BYTES) {
+        return { ok: false, error: 'Ukuran file melebihi batas 5 MB.' };
+      }
+      return { ok: true };
+    }
+
+    function deleteArtworkFromState(stateObj, artworkId) {
+      if (!stateObj || !artworkId) return { removed: false, isCustom: false };
+      if (!Array.isArray(stateObj.deletedIds)) stateObj.deletedIds = [];
+      if (!Array.isArray(stateObj.customUploads)) stateObj.customUploads = [];
+      if (!Array.isArray(stateObj.solvedIds)) stateObj.solvedIds = [];
+      if (!stateObj.records || typeof stateObj.records !== 'object') stateObj.records = {};
+
+      const customIdx = stateObj.customUploads.findIndex((u) => u && u.id === artworkId);
+      const isCustom = customIdx !== -1;
+      if (isCustom) {
+        stateObj.customUploads.splice(customIdx, 1);
+      } else if (!stateObj.deletedIds.includes(artworkId)) {
+        stateObj.deletedIds.push(artworkId);
+      }
+
+      for (const key of Object.keys(stateObj.records)) {
+        if (key.startsWith(`${artworkId}:`)) {
+          delete stateObj.records[key];
+        }
+      }
+      stateObj.solvedIds = stateObj.solvedIds.filter((id) => id !== artworkId);
+      return { removed: true, isCustom };
+    }
+
+    if (typeof window !== 'undefined') {
+      window.__PUZZLE_CORE__ = {
+        countInversions,
+        isSolvable,
+        isSolved,
+        createSolvableShuffle,
+        createSwapShuffle,
+        canSlideTile,
+        applySlideMove,
+        applySwapMove,
+        formatTime,
+        validateUploadFile,
+        deleteArtworkFromState,
+      };
+    }
+
+    /* ============================================================
+     * Viewport Scale (matches smoke.test.mjs contract)
+     * ============================================================ */
+    function updateViewportScale() {
+      const canvas = document.getElementById('scene-canvas');
+      if (!canvas) return;
+
+      const scale = Math.max(window.innerWidth / CANVAS_W, window.innerHeight / CANVAS_H);
+      canvas.style.transform = `scale(${scale})`;
+
+      const halfVisibleW = (window.innerWidth / 2) / scale;
+      const visibleLeft = (CANVAS_W / 2) - halfVisibleW;
+      const visibleRight = (CANVAS_W / 2) + halfVisibleW;
+
+      const clampedLeft = Math.max(WALL_LEFT, visibleLeft);
+      const clampedRight = Math.min(WALL_RIGHT, visibleRight);
+      const visibleWallWidth = Math.max(0, clampedRight - clampedLeft);
+      const isCompact = visibleWallWidth < COMPACT_THRESHOLD;
+
+      canvas.style.setProperty('--visible-wall-left', `${clampedLeft}px`);
+      canvas.style.setProperty('--visible-wall-w', `${visibleWallWidth}px`);
+      canvas.dataset.compact = isCompact ? 'true' : 'false';
+    }
+
+    /* ============================================================
+     * Deterministic PRNG & Artwork Catalog (12 Presets + 31 Abstract)
+     * ============================================================ */
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    const PRESET_SPECS = [
+      { id: 'preset-01', title: 'Arco Bianco', creator: 'Studio Roma', spineBg: '#dfd6c7', spineFg: '#17181c', accent: '#b85c38', kind: 'arch' },
+      { id: 'preset-02', title: 'Vaso Terracotta', creator: 'Atelier Siena', spineBg: '#c96b4b', spineFg: '#f6f3ec', accent: '#e9d8c6', kind: 'vase' },
+      { id: 'preset-03', title: 'Monte Silenzio', creator: 'Nordic Archive', spineBg: '#4f5d75', spineFg: '#f6f3ec', accent: '#bfc8d6', kind: 'mountain' },
+      { id: 'preset-04', title: 'Folia Studio', creator: 'Botanica Press', spineBg: '#3e5c49', spineFg: '#f6f3ec', accent: '#d8e2d2', kind: 'folia' },
+      { id: 'preset-05', title: 'Faro Nord', creator: 'Mare Baltico', spineBg: '#223348', spineFg: '#f6f3ec', accent: '#e6b85c', kind: 'lighthouse' },
+      { id: 'preset-06', title: 'Forma 04', creator: 'Weimar Series', spineBg: '#e5b84b', spineFg: '#17181c', accent: '#254e7a', kind: 'bauhaus' },
+      { id: 'preset-07', title: 'Duna Sera', creator: 'Atlas Notes', spineBg: '#d89b6a', spineFg: '#17181c', accent: '#5a3928', kind: 'dune' },
+      { id: 'preset-08', title: 'Torii Kyoto', creator: 'Kansai Field', spineBg: '#b83b33', spineFg: '#f6f3ec', accent: '#f1e4d6', kind: 'torii' },
+      { id: 'preset-09', title: 'Vetro Rosa', creator: 'Murano Lab', spineBg: '#dfb8bd', spineFg: '#17181c', accent: '#7a4b56', kind: 'glass' },
+      { id: 'preset-10', title: 'Vela Calma', creator: 'Costa Azzurra', spineBg: '#386278', spineFg: '#f6f3ec', accent: '#f2eadb', kind: 'sail' },
+      { id: 'preset-11', title: 'Sottobosco', creator: 'Sylva Mono', spineBg: '#2e3b33', spineFg: '#f6f3ec', accent: '#c9a959', kind: 'forest' },
+      { id: 'preset-12', title: 'Disco Solare', creator: 'Solaris Print', spineBg: '#e6d39c', spineFg: '#17181c', accent: '#c74c2f', kind: 'solar' },
+    ];
+
+    const ABSTRACT_PALETTES = [
+      { bg: '#f4efe6', ink: '#17181c', acc: '#c85a3a' },
+      { bg: '#1e222b', ink: '#f2ede4', acc: '#e09f3e' },
+      { bg: '#e8edf2', ink: '#1f3246', acc: '#4f7a9c' },
+      { bg: '#ece7df', ink: '#2d3a30', acc: '#6a8a6f' },
+      { bg: '#2c2523', ink: '#f3e9de', acc: '#d47451' },
+      { bg: '#f1e7e9', ink: '#3b242c', acc: '#a1485f' },
+    ];
+
+    const ABSTRACT_MOTIFS = ['rings', 'diagonals', 'horizon', 'dotgrid', 'soundwave'];
+    const ABSTRACT_NAMES = [
+      'Concentric I', 'Diagonal Study', 'Horizon 03', 'Pulse Matrix', 'Acoustic Line',
+      'Echo Rings', 'Slope 07', 'Meridian Sun', 'Lattice 09', 'Harmonic 10',
+      'Orbit XII', 'Shear Study', 'Solstice', 'Grid Minor', 'Cadence 15',
+      'Halo 16', 'Vector Slant', 'Equinox', 'Stipple 19', 'Resonance',
+      'Tidal Ring', 'Facet 22', 'Zenith Low', 'Raster 24', 'Wavelet 25',
+      'Aperture', 'Stripe Nocturne', 'Dusk Horizon', 'Matrix 29', 'Sine Field',
+      'Monolith 31',
+    ];
+
+    function buildBaseCatalog() {
+      const presets = PRESET_SPECS.map((spec, idx) => {
+        const rand = mulberry32(1000 + idx * 71);
+        return {
+          ...spec,
+          category: 'PRESET',
+          height: Math.round(101 + rand() * 10),
+          tilt: ((rand() * 1.7) - 0.85).toFixed(2),
+          seed: 5000 + idx * 137,
+        };
+      });
+
+      const abstracts = ABSTRACT_NAMES.map((title, idx) => {
+        const rand = mulberry32(2000 + idx * 97);
+        const pal = ABSTRACT_PALETTES[idx % ABSTRACT_PALETTES.length];
+        const motif = ABSTRACT_MOTIFS[idx % ABSTRACT_MOTIFS.length];
+        return {
+          id: `abstract-${String(idx + 1).padStart(2, '0')}`,
+          title,
+          creator: `Generative · ${motif}`,
+          category: 'ABSTRACT',
+          motif,
+          palette: pal,
+          spineBg: idx % 3 === 0 ? pal.acc : pal.bg,
+          spineFg: idx % 3 === 0 ? '#f6f3ec' : pal.ink,
+          accent: pal.acc,
+          height: Math.round(101 + rand() * 10),
+          tilt: ((rand() * 1.7) - 0.85).toFixed(2),
+          seed: 9000 + idx * 193,
+        };
+      });
+
+      return { presets, abstracts };
+    }
+
+    const { presets: PRESET_ITEMS, abstracts: ABSTRACT_ITEMS } = buildBaseCatalog();
+    const artDataUrlCache = new Map();
+    const thumbDataUrlCache = new Map();
+    let sharedArtCanvas = null;
+    let sharedArtCtx = null;
+
+    function renderItemToDataUrl(item, size, quality) {
+      if (item.dataUrl) return item.dataUrl;
+      if (!sharedArtCanvas) {
+        sharedArtCanvas = document.createElement('canvas');
+        sharedArtCtx = sharedArtCanvas.getContext('2d');
+      }
+      if (sharedArtCanvas.width !== size) {
+        sharedArtCanvas.width = size;
+        sharedArtCanvas.height = size;
+      }
+      if (item.category === 'PRESET') {
+        drawPresetArtwork(sharedArtCtx, size, item);
+      } else {
+        drawAbstractArtwork(sharedArtCtx, size, item);
+      }
+      const webpUrl = sharedArtCanvas.toDataURL('image/webp', quality);
+      return webpUrl.startsWith('data:image/webp') ? webpUrl : sharedArtCanvas.toDataURL('image/png');
+    }
+
+    function drawPresetArtwork(ctx, S, item) {
+      const W = S;
+      const H = S;
+      switch (item.kind) {
+        case 'arch': {
+          ctx.fillStyle = '#f3eee4';
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = '#dfd5c5';
+          ctx.fillRect(0, H * 0.68, W, H * 0.32);
+          ctx.fillStyle = '#b85c38';
+          ctx.beginPath();
+          ctx.arc(W * 0.62, H * 0.34, W * 0.14, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(W * 0.2, H * 0.22, W * 0.54, H * 0.58);
+          ctx.fillStyle = '#25262b';
+          ctx.beginPath();
+          ctx.moveTo(W * 0.32, H * 0.8);
+          ctx.lineTo(W * 0.32, H * 0.48);
+          ctx.arc(W * 0.47, H * 0.48, W * 0.15, Math.PI, 0, false);
+          ctx.lineTo(W * 0.62, H * 0.8);
+          ctx.closePath();
+          ctx.fill();
+          break;
+        }
+        case 'vase': {
+          ctx.fillStyle = '#f2ece3';
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = '#d9cec0';
+          ctx.fillRect(0, H * 0.74, W, H * 0.26);
+          ctx.strokeStyle = '#384e3f';
+          ctx.lineWidth = W * 0.015;
+          ctx.beginPath();
+          ctx.moveTo(W * 0.5, H * 0.42);
+          ctx.quadraticCurveTo(W * 0.46, H * 0.22, W * 0.34, H * 0.14);
+          ctx.moveTo(W * 0.5, H * 0.42);
+          ctx.quadraticCurveTo(W * 0.58, H * 0.24, W * 0.67, H * 0.18);
+          ctx.stroke();
+          ctx.fillStyle = '#5a785f';
+          for (const [lx, ly, r, rot] of [[0.34, 0.18, 0.06, -0.5], [0.43, 0.25, 0.055, -0.3], [0.64, 0.21, 0.055, 0.6]]) {
+            ctx.save();
+            ctx.translate(W * lx, H * ly);
+            ctx.rotate(rot);
+            ctx.beginPath();
+            ctx.ellipse(0, 0, W * r, W * r * 0.45, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+          ctx.fillStyle = '#c96b4b';
+          ctx.beginPath();
+          ctx.moveTo(W * 0.41, H * 0.38);
+          ctx.lineTo(W * 0.59, H * 0.38);
+          ctx.bezierCurveTo(W * 0.72, H * 0.54, W * 0.66, H * 0.77, W * 0.58, H * 0.78);
+          ctx.lineTo(W * 0.42, H * 0.78);
+          ctx.bezierCurveTo(W * 0.34, H * 0.77, W * 0.28, H * 0.54, W * 0.41, H * 0.38);
+          ctx.closePath();
+          ctx.fill();
+          break;
+        }
+        case 'mountain': {
+          const g = ctx.createLinearGradient(0, 0, 0, H);
+          g.addColorStop(0, '#dbe2ea');
+          g.addColorStop(1, '#f4f6f8');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = '#f8d8a8';
+          ctx.beginPath();
+          ctx.arc(W * 0.72, H * 0.26, W * 0.09, 0, Math.PI * 2);
+          ctx.fill();
+          const layers = [
+            { y: 0.48, color: '#9aa8ba', peaks: [[0, 0.6], [0.25, 0.36], [0.55, 0.52], [0.8, 0.33], [1, 0.54]] },
+            { y: 0.62, color: '#617188', peaks: [[0, 0.68], [0.18, 0.48], [0.46, 0.64], [0.72, 0.44], [1, 0.66]] },
+            { y: 0.76, color: '#2b3545', peaks: [[0, 0.74], [0.32, 0.58], [0.64, 0.76], [0.88, 0.6], [1, 0.76]] },
+          ];
+          for (const layer of layers) {
+            ctx.fillStyle = layer.color;
+            ctx.beginPath();
+            ctx.moveTo(0, H);
+            for (const [px, py] of layer.peaks) ctx.lineTo(W * px, H * py);
+            ctx.lineTo(W, H);
+            ctx.closePath();
+            ctx.fill();
+          }
+          break;
+        }
+        case 'folia': {
+          ctx.fillStyle = '#f5f1e8';
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = '#e5ded0';
+          ctx.beginPath();
+          ctx.arc(W * 0.5, H * 0.5, W * 0.36, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#314c3b';
+          for (let i = 0; i < 9; i++) {
+            const angle = -1.2 + i * 0.3;
+            ctx.save();
+            ctx.translate(W * 0.5, H * 0.76);
+            ctx.rotate(angle);
+            ctx.beginPath();
+            ctx.ellipse(0, -H * 0.28, W * 0.06, H * 0.22, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+          break;
+        }
+        case 'lighthouse': {
+          ctx.fillStyle = '#1e2c3f';
+          ctx.fillRect(0, 0, W, H * 0.72);
+          ctx.fillStyle = '#2d455e';
+          ctx.fillRect(0, H * 0.72, W, H * 0.28);
+          ctx.fillStyle = 'rgba(235, 198, 112, 0.26)';
+          ctx.beginPath();
+          ctx.moveTo(W * 0.48, H * 0.28);
+          ctx.lineTo(W, H * 0.14);
+          ctx.lineTo(W, H * 0.44);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#f2ede4';
+          ctx.beginPath();
+          ctx.moveTo(W * 0.41, H * 0.72);
+          ctx.lineTo(W * 0.44, H * 0.3);
+          ctx.lineTo(W * 0.52, H * 0.3);
+          ctx.lineTo(W * 0.55, H * 0.72);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#b94138';
+          ctx.fillRect(W * 0.425, H * 0.44, W * 0.11, H * 0.08);
+          ctx.fillStyle = '#ebc670';
+          ctx.beginPath();
+          ctx.arc(W * 0.48, H * 0.27, W * 0.036, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case 'bauhaus': {
+          ctx.fillStyle = '#f1ede3';
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = '#254e7a';
+          ctx.beginPath();
+          ctx.arc(W * 0.34, H * 0.36, W * 0.22, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#e5b84b';
+          ctx.fillRect(W * 0.44, H * 0.42, W * 0.38, H * 0.38);
+          ctx.fillStyle = '#c44636';
+          ctx.beginPath();
+          ctx.moveTo(W * 0.18, H * 0.8);
+          ctx.lineTo(W * 0.44, H * 0.8);
+          ctx.lineTo(W * 0.44, H * 0.52);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#17181c';
+          ctx.fillRect(W * 0.18, H * 0.22, W * 0.64, H * 0.045);
+          break;
+        }
+        case 'dune': {
+          const g = ctx.createLinearGradient(0, 0, 0, H);
+          g.addColorStop(0, '#f3c69f');
+          g.addColorStop(1, '#e8986b');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = '#fff3e2';
+          ctx.beginPath();
+          ctx.arc(W * 0.3, H * 0.28, W * 0.11, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#c97848';
+          ctx.beginPath();
+          ctx.moveTo(0, H * 0.55);
+          ctx.quadraticCurveTo(W * 0.45, H * 0.42, W, H * 0.62);
+          ctx.lineTo(W, H);
+          ctx.lineTo(0, H);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#75442b';
+          ctx.beginPath();
+          ctx.moveTo(0, H * 0.72);
+          ctx.quadraticCurveTo(W * 0.55, H * 0.86, W, H * 0.68);
+          ctx.lineTo(W, H);
+          ctx.lineTo(0, H);
+          ctx.closePath();
+          ctx.fill();
+          break;
+        }
+        case 'torii': {
+          ctx.fillStyle = '#f2e8dc';
+          ctx.fillRect(0, 0, W, H * 0.72);
+          ctx.fillStyle = '#c9d2d8';
+          ctx.fillRect(0, H * 0.72, W, H * 0.28);
+          ctx.fillStyle = '#d98c72';
+          ctx.beginPath();
+          ctx.arc(W * 0.5, H * 0.46, W * 0.18, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#b83b33';
+          ctx.fillRect(W * 0.24, H * 0.28, W * 0.52, H * 0.055);
+          ctx.fillRect(W * 0.29, H * 0.39, W * 0.42, H * 0.04);
+          ctx.fillRect(W * 0.33, H * 0.32, W * 0.05, H * 0.4);
+          ctx.fillRect(W * 0.62, H * 0.32, W * 0.05, H * 0.4);
+          break;
+        }
+        case 'glass': {
+          ctx.fillStyle = '#f5eced';
+          ctx.fillRect(0, 0, W, H);
+          for (let i = 0; i < 12; i++) {
+            ctx.fillStyle = i % 2 === 0 ? 'rgba(182, 108, 126, 0.24)' : 'rgba(255, 255, 255, 0.6)';
+            ctx.fillRect((W / 12) * i, 0, W / 12, H);
+          }
+          ctx.fillStyle = 'rgba(122, 75, 86, 0.72)';
+          ctx.beginPath();
+          ctx.arc(W * 0.5, H * 0.5, W * 0.26, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+          ctx.beginPath();
+          ctx.arc(W * 0.44, H * 0.42, W * 0.12, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case 'sail': {
+          ctx.fillStyle = '#eaf0f4';
+          ctx.fillRect(0, 0, W, H * 0.68);
+          ctx.fillStyle = '#386278';
+          ctx.fillRect(0, H * 0.68, W, H * 0.32);
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.moveTo(W * 0.48, H * 0.2);
+          ctx.lineTo(W * 0.72, H * 0.62);
+          ctx.lineTo(W * 0.48, H * 0.62);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#d4825a';
+          ctx.beginPath();
+          ctx.moveTo(W * 0.45, H * 0.28);
+          ctx.lineTo(W * 0.31, H * 0.62);
+          ctx.lineTo(W * 0.45, H * 0.62);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#17181c';
+          ctx.fillRect(W * 0.29, H * 0.64, W * 0.44, H * 0.04);
+          break;
+        }
+        case 'forest': {
+          ctx.fillStyle = '#25312a';
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = 'rgba(218, 187, 108, 0.22)';
+          ctx.beginPath();
+          ctx.moveTo(W * 0.16, 0);
+          ctx.lineTo(W * 0.44, 0);
+          ctx.lineTo(W * 0.88, H);
+          ctx.lineTo(W * 0.5, H);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#171e1a';
+          for (const [tx, tw] of [[0.14, 0.055], [0.33, 0.07], [0.62, 0.045], [0.82, 0.065]]) {
+            ctx.fillRect(W * tx, 0, W * tw, H);
+          }
+          break;
+        }
+        case 'solar':
+        default: {
+          ctx.fillStyle = '#f3ebd8';
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = '#c74c2f';
+          ctx.beginPath();
+          ctx.arc(W * 0.5, H * 0.46, W * 0.24, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#17181c';
+          for (let i = 0; i < 6; i++) {
+            ctx.fillRect(0, H * (0.58 + i * 0.065), W, H * 0.024);
+          }
+          break;
+        }
+      }
+    }
+
+    function drawAbstractArtwork(ctx, S, item) {
+      const { bg, ink, acc } = item.palette;
+      const rand = mulberry32(item.seed);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, S, S);
+
+      switch (item.motif) {
+        case 'rings': {
+          const cx = S * (0.42 + rand() * 0.16);
+          const cy = S * (0.42 + rand() * 0.16);
+          const rings = 7 + Math.floor(rand() * 5);
+          for (let i = rings; i >= 1; i--) {
+            ctx.beginPath();
+            ctx.arc(cx, cy, (S * 0.44 * i) / rings, 0, Math.PI * 2);
+            ctx.strokeStyle = i % 3 === 0 ? acc : ink;
+            ctx.lineWidth = S * (0.012 + rand() * 0.014);
+            ctx.stroke();
+          }
+          break;
+        }
+        case 'diagonals': {
+          const count = 10 + Math.floor(rand() * 8);
+          ctx.save();
+          ctx.translate(S / 2, S / 2);
+          ctx.rotate((rand() > 0.5 ? 1 : -1) * (Math.PI / 4));
+          for (let i = -count; i <= count; i++) {
+            ctx.fillStyle = i % 4 === 0 ? acc : ink;
+            ctx.fillRect(i * (S / count) * 1.1, -S, S * 0.026, S * 2);
+          }
+          ctx.restore();
+          break;
+        }
+        case 'horizon': {
+          const hy = S * (0.54 + rand() * 0.14);
+          ctx.fillStyle = acc;
+          ctx.beginPath();
+          ctx.arc(S * 0.5, hy, S * (0.18 + rand() * 0.08), Math.PI, 0, false);
+          ctx.fill();
+          ctx.fillStyle = ink;
+          ctx.fillRect(0, hy, S, S - hy);
+          ctx.fillStyle = bg;
+          for (let i = 1; i <= 5; i++) {
+            ctx.fillRect(S * 0.15, hy + i * S * 0.055, S * 0.7, S * 0.012);
+          }
+          break;
+        }
+        case 'dotgrid': {
+          const cols = 8 + Math.floor(rand() * 4);
+          const step = S / (cols + 1);
+          for (let r = 1; r <= cols; r++) {
+            for (let c = 1; c <= cols; c++) {
+              const dist = Math.hypot(r - (cols + 1) / 2, c - (cols + 1) / 2) / cols;
+              const radius = step * (0.14 + (1 - dist) * 0.24);
+              ctx.fillStyle = (r + c) % 5 === 0 ? acc : ink;
+              ctx.beginPath();
+              ctx.arc(c * step, r * step, Math.max(4, radius), 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          break;
+        }
+        case 'soundwave':
+        default: {
+          const bars = 26 + Math.floor(rand() * 10);
+          const barW = (S * 0.76) / bars;
+          const startX = S * 0.12;
+          for (let i = 0; i < bars; i++) {
+            const amp = Math.sin((i / bars) * Math.PI) * (0.28 + rand() * 0.52);
+            const h = S * amp;
+            ctx.fillStyle = i % 6 === 0 ? acc : ink;
+            ctx.fillRect(startX + i * barW, S / 2 - h / 2, barW * 0.62, h);
+          }
+          break;
+        }
+      }
+    }
+
+    function getThumbnailDataUrl(item) {
+      if (item.dataUrl) return item.dataUrl;
+      if (thumbDataUrlCache.has(item.id)) return thumbDataUrlCache.get(item.id);
+      const url = renderItemToDataUrl(item, 360, 0.86);
+      thumbDataUrlCache.set(item.id, url);
+      return url;
+    }
+
+    function getArtworkDataUrl(item) {
+      if (item.dataUrl) return item.dataUrl;
+      if (artDataUrlCache.has(item.id)) return artDataUrlCache.get(item.id);
+      const url = renderItemToDataUrl(item, 720, 0.9);
+      artDataUrlCache.set(item.id, url);
+      return url;
+    }
+
+    /* ============================================================
+     * Web Audio Synthesizer (No External Assets)
+     * ============================================================ */
+    let audioCtx = null;
+
+    function getAudioCtx() {
+      if (state.muted) return null;
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    function playSlideClick() {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const len = Math.floor(ctx.sampleRate * 0.032);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1150, now);
+      filter.Q.setValueAtTime(2.2, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+    }
+
+    function playSnapCorrect() {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.06);
+      gain.gain.setValueAtTime(0.07, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.095);
+    }
+
+    function playCompleteChord() {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        const start = now + idx * 0.06;
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.085, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.72);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.75);
+      });
+    }
+
+    function playBookOpenSound() {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const len = Math.floor(ctx.sampleRate * 0.14);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.sin((i / len) * Math.PI);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(750, now);
+      filter.frequency.exponentialRampToValueAtTime(1750, now + 0.14);
+      filter.Q.setValueAtTime(1.5, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+    }
+
+    function playBookCloseSound() {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(210, now);
+      osc.frequency.exponentialRampToValueAtTime(88, now + 0.11);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.125);
+    }
+
+    function playShuffleSound() {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      [0, 0.035, 0.07].forEach((offset) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(420 + offset * 900, now + offset);
+        gain.gain.setValueAtTime(0.035, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.035);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.04);
+      });
+    }
+
+    let lastSpineTickAt = 0;
+    function playSpineTick() {
+      if (!audioCtx || audioCtx.state !== 'running') return;
+      const nowMs = Date.now();
+      if (nowMs - lastSpineTickAt < 55) return;
+      lastSpineTickAt = nowMs;
+      const ctx = audioCtx;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(980, now);
+      gain.gain.setValueAtTime(0.018, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.025);
+    }
+
+    /* ============================================================
+     * Application State & LocalStorage Persistence
+     * ============================================================ */
+    const state = {
+      playerName: 'Pemain',
+      muted: false,
+      records: {},
+      solvedIds: [],
+      customUploads: [],
+      deletedIds: [],
+      view: 'gallery',
+      focusedIndex: 0,
+      pulledId: null,
+      gridSize: 3,
+      mode: 'sliding',
+      tiles: [],
+      moves: 0,
+      elapsedSeconds: 0,
+      timerStarted: false,
+      solved: false,
+      selectedSwapPos: null,
+      isUnfolding: false,
+      resetConfirmPending: false,
+    };
+
+    let timerIntervalId = null;
+    let toastTimeoutId = null;
+    let resetConfirmTimerId = null;
+    let animToken = 0;
+    let animTimeoutMain = null;
+    let animTimeoutCleanup = null;
+    let shouldAnimateTilesNextRender = false;
+    let storageBackend = 'local';
+
+    async function apiRequest(url, options = {}) {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        ...options,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function applyLoadedState(parsed) {
+      if (!parsed || typeof parsed !== 'object') return;
+      if (typeof parsed.playerName === 'string' && parsed.playerName.trim()) {
+        state.playerName = parsed.playerName.trim().slice(0, 24);
+      }
+      if (typeof parsed.muted === 'boolean') state.muted = parsed.muted;
+      if (parsed.records && typeof parsed.records === 'object') state.records = parsed.records;
+      if (Array.isArray(parsed.solvedIds)) state.solvedIds = parsed.solvedIds;
+      if (Array.isArray(parsed.customUploads)) {
+        state.customUploads = parsed.customUploads.filter((u) => u && u.id && u.dataUrl);
+      }
+      if (Array.isArray(parsed.deletedIds)) {
+        state.deletedIds = parsed.deletedIds.filter((id) => typeof id === 'string');
+      }
+    }
+
+    function loadStorage() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        applyLoadedState(JSON.parse(raw));
+      } catch {
+        // Ignore corrupted localStorage safely
+      }
+    }
+
+    async function loadInitialState() {
+      if (window.location.protocol === 'file:') {
+        loadStorage();
+        return;
+      }
+      try {
+        const remote = await apiRequest('/api/state', { method: 'GET' });
+        storageBackend = 'server';
+        applyLoadedState(remote);
+      } catch {
+        storageBackend = 'local';
+        loadStorage();
+      }
+    }
+
+    function saveStorage() {
+      if (storageBackend === 'server') return;
+      const payload = {
+        playerName: state.playerName,
+        muted: state.muted,
+        records: state.records,
+        solvedIds: state.solvedIds,
+        customUploads: state.customUploads.slice(0, 6),
+        deletedIds: state.deletedIds,
+      };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      } catch {
+        // Fallback: drop oldest upload if localStorage quota exceeded
+        try {
+          payload.customUploads = payload.customUploads.slice(0, 1);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        } catch {
+          showToast('Penyimpanan penuh, foto tersimpan untuk sesi ini saja.');
+        }
+      }
+    }
+
+    function getPlayableCatalog() {
+      const deletedSet = new Set(state.deletedIds);
+      const activePresets = PRESET_ITEMS.filter((item) => !deletedSet.has(item.id));
+      const activeAbstracts = ABSTRACT_ITEMS.filter((item) => !deletedSet.has(item.id));
+      return [...state.customUploads, ...activePresets, ...activeAbstracts].slice(0, TOTAL_SHELF_SPINES - 1);
+    }
+
+    function getRecordKey(artworkId, gridSize, mode) {
+      return `${artworkId}:${gridSize}:${mode}`;
+    }
+
+    function getBestRecordForArtwork(artworkId) {
+      const exactKey = getRecordKey(artworkId, state.gridSize, state.mode);
+      if (state.records[exactKey]) return state.records[exactKey];
+      let best = null;
+      for (const [k, v] of Object.entries(state.records)) {
+        if (k.startsWith(`${artworkId}:`) && v && typeof v.bestTime === 'number') {
+          if (!best || v.bestTime < best.bestTime) best = v;
+        }
+      }
+      return best;
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('status-toast');
+      if (!toast) return;
+      toast.textContent = msg;
+      toast.classList.add('visible');
+      clearTimeout(toastTimeoutId);
+      toastTimeoutId = setTimeout(() => toast.classList.remove('visible'), 2600);
+    }
+
+    /* ============================================================
+     * Header, Clock & Audio UI
+     * ============================================================ */
+    function renderHeader() {
+      const nameBtn = document.getElementById('player-name-btn');
+      const avatar = document.getElementById('player-avatar');
+      const solvedEl = document.getElementById('solved-count');
+      const colEl = document.getElementById('collection-count');
+      const muteBtn = document.getElementById('mute-btn');
+      const w1 = document.getElementById('audio-wave-1');
+      const w2 = document.getElementById('audio-wave-2');
+      const muteLine = document.getElementById('audio-mute-line');
+      const restoreBtn = document.getElementById('header-restore-btn');
+      const restoreSep = document.getElementById('header-restore-sep');
+      const tabPlay = document.getElementById('tab-play');
+      const catalogCount = getPlayableCatalog().length;
+
+      if (nameBtn) nameBtn.textContent = state.playerName;
+      if (avatar) avatar.textContent = (state.playerName[0] || 'P').toUpperCase();
+      if (solvedEl) solvedEl.textContent = `${state.solvedIds.length} Solved`;
+      if (colEl) colEl.textContent = `${catalogCount} Koleksi · ${storageBackend === 'server' ? 'DB Folder' : 'Browser'}`;
+
+      const hasDeleted = state.deletedIds.length > 0;
+      if (restoreBtn) restoreBtn.hidden = !hasDeleted;
+      if (restoreSep) restoreSep.hidden = !hasDeleted;
+      if (tabPlay) tabPlay.disabled = catalogCount === 0;
+
+      if (muteBtn) {
+        muteBtn.setAttribute('aria-pressed', state.muted ? 'true' : 'false');
+        muteBtn.setAttribute('aria-label', state.muted ? 'Aktifkan suara' : 'Matikan suara');
+        muteBtn.title = state.muted ? 'Suara Mati' : 'Suara Aktif';
+      }
+      if (w1) w1.style.display = state.muted ? 'none' : '';
+      if (w2) w2.style.display = state.muted ? 'none' : '';
+      if (muteLine) muteLine.style.display = state.muted ? '' : 'none';
+    }
+
+    function updateClock() {
+      const now = new Date();
+      const timeEl = document.getElementById('clock-time');
+      const dateEl = document.getElementById('clock-date');
+      if (timeEl) {
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        timeEl.textContent = `${hh}:${mm}`;
+      }
+      if (dateEl) {
+        const weekday = now.toLocaleDateString('en-US', { weekday: 'long' });
+        const day = now.getDate();
+        const month = now.toLocaleDateString('en-US', { month: 'long' });
+        dateEl.textContent = `${weekday} ${day} ${month}`;
+      }
+    }
+
+    /* ============================================================
+     * Shelf & Tooltip Rendering (44 Spines)
+     * ============================================================ */
+    const tooltipEl = document.getElementById('spine-tooltip');
+    const tooltipTitleEl = document.getElementById('tooltip-title');
+    const tooltipSubEl = document.getElementById('tooltip-sub');
+
+    function showSpineTooltip(anchorEl, title, sub) {
+      if (!tooltipEl) return;
+      const rect = anchorEl.getBoundingClientRect();
+      tooltipTitleEl.textContent = title;
+      tooltipSubEl.textContent = sub;
+      tooltipEl.style.left = `${rect.left + rect.width / 2}px`;
+      tooltipEl.style.top = `${rect.top - 10}px`;
+      tooltipEl.classList.add('visible');
+      tooltipEl.setAttribute('aria-hidden', 'false');
+    }
+
+    function hideSpineTooltip() {
+      if (!tooltipEl) return;
+      tooltipEl.classList.remove('visible');
+      tooltipEl.setAttribute('aria-hidden', 'true');
+    }
+
+    function renderShelf() {
+      const container = document.getElementById('shelf-spines');
+      if (!container) return;
+      container.innerHTML = '';
+
+      // 1. Special + Upload Spine
+      const uploadBtn = document.createElement('button');
+      uploadBtn.type = 'button';
+      uploadBtn.className = 'spine-btn is-upload';
+      uploadBtn.setAttribute('aria-label', 'Unggah gambar kustom dari perangkat');
+      uploadBtn.innerHTML = '<span class="spine-plus" aria-hidden="true">+</span><span class="spine-label-vert">UPLOAD</span>';
+      uploadBtn.addEventListener('click', () => document.getElementById('file-input').click());
+      uploadBtn.addEventListener('mouseenter', () => {
+        showSpineTooltip(uploadBtn, 'Unggah Foto Kustom', 'JPG / PNG / WEBP · Maks 5 MB');
+        applyShelfNeighborWave(0);
+        playSpineTick();
+      });
+      uploadBtn.addEventListener('focus', () => {
+        showSpineTooltip(uploadBtn, 'Unggah Foto Kustom', 'JPG / PNG / WEBP · Maks 5 MB');
+        applyShelfNeighborWave(0);
+      });
+      uploadBtn.addEventListener('mouseleave', () => {
+        hideSpineTooltip();
+        clearShelfNeighborWave();
+      });
+      uploadBtn.addEventListener('blur', () => {
+        hideSpineTooltip();
+        clearShelfNeighborWave();
+      });
+      container.appendChild(uploadBtn);
+
+      // 2. 43 Playable Spines
+      const catalog = getPlayableCatalog();
+      catalog.forEach((item, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'spine-btn';
+        if (state.pulledId === item.id) btn.classList.add('is-pulled');
+        btn.dataset.id = item.id;
+        btn.style.height = `${item.height}px`;
+        btn.style.setProperty('--tilt', `${item.tilt}deg`);
+        btn.style.background = item.spineBg;
+        btn.style.color = item.spineFg;
+
+        const best = getBestRecordForArtwork(item.id);
+        const solvedMark = state.solvedIds.includes(item.id) ? '<span class="spine-solved-dot" aria-hidden="true"></span>' : '<span></span>';
+        btn.innerHTML = `<span class="spine-band" style="background:${item.accent}"></span><span class="spine-label-vert">${item.title}</span>${solvedMark}`;
+
+        const subText = best ? `Best ${formatTime(best.bestTime)} · ${best.bestMoves} moves` : `${item.category} · Unsolved`;
+        btn.dataset.sub = subText;
+        btn.setAttribute('aria-label', `${item.title} (${subText})`);
+
+        const domIdx = index + 1;
+        btn.addEventListener('mouseenter', () => {
+          showSpineTooltip(btn, item.title, btn.dataset.sub || subText);
+          applyShelfNeighborWave(domIdx);
+          playSpineTick();
+        });
+        btn.addEventListener('focus', () => {
+          showSpineTooltip(btn, item.title, btn.dataset.sub || subText);
+          applyShelfNeighborWave(domIdx);
+        });
+        btn.addEventListener('mouseleave', () => {
+          hideSpineTooltip();
+          clearShelfNeighborWave();
+        });
+        btn.addEventListener('blur', () => {
+          hideSpineTooltip();
+          clearShelfNeighborWave();
+        });
+        btn.addEventListener('click', () => {
+          hideSpineTooltip();
+          clearShelfNeighborWave();
+          if (state.pulledId === item.id && state.view === 'play') {
+            returnToGallery();
+          } else {
+            state.focusedIndex = index;
+            pullArtworkToPlay(item, btn);
+          }
+        });
+
+        container.appendChild(btn);
+      });
+    }
+
+    function syncShelfState() {
+      const container = document.getElementById('shelf-spines');
+      if (!container) return;
+      const catalog = getPlayableCatalog();
+      const byId = new Map(catalog.map((item) => [item.id, item]));
+      for (const btn of container.children) {
+        const id = btn.dataset.id;
+        if (!id) continue;
+        btn.classList.toggle('is-pulled', state.pulledId === id);
+        const item = byId.get(id);
+        if (!item) continue;
+        const best = getBestRecordForArtwork(id);
+        const subText = best ? `Best ${formatTime(best.bestTime)} · ${best.bestMoves} moves` : `${item.category} · Unsolved`;
+        btn.dataset.sub = subText;
+        btn.setAttribute('aria-label', `${item.title} (${subText})`);
+        const isSolvedItem = state.solvedIds.includes(id);
+        const lastEl = btn.lastElementChild;
+        if (lastEl) {
+          lastEl.className = isSolvedItem ? 'spine-solved-dot' : '';
+        }
+      }
+    }
+
+    function applyShelfNeighborWave(centerIdx) {
+      const container = document.getElementById('shelf-spines');
+      if (!container) return;
+      const children = container.children;
+      for (let i = 0; i < children.length; i++) {
+        children[i].classList.remove('is-neighbor-left', 'is-neighbor-right');
+      }
+      if (centerIdx - 1 >= 0 && children[centerIdx - 1]) {
+        children[centerIdx - 1].classList.add('is-neighbor-left');
+      }
+      if (centerIdx + 1 < children.length && children[centerIdx + 1]) {
+        children[centerIdx + 1].classList.add('is-neighbor-right');
+      }
+    }
+
+    function clearShelfNeighborWave() {
+      const container = document.getElementById('shelf-spines');
+      if (!container) return;
+      Array.from(container.children).forEach((el) => {
+        el.classList.remove('is-neighbor-left', 'is-neighbor-right');
+      });
+    }
+
+    function triggerShelfPullNudge(spineEl) {
+      if (!spineEl || !spineEl.parentElement) return;
+      const siblings = Array.from(spineEl.parentElement.children);
+      const idx = siblings.indexOf(spineEl);
+      if (idx === -1) return;
+      const left = siblings[idx - 1];
+      const right = siblings[idx + 1];
+      if (left) left.classList.add('is-nudge-left');
+      if (right) right.classList.add('is-nudge-right');
+      setTimeout(() => {
+        if (left) left.classList.remove('is-nudge-left');
+        if (right) right.classList.remove('is-nudge-right');
+      }, 280);
+    }
+
+    /* ============================================================
+     * Gallery View (Cover Strip)
+     * ============================================================ */
+    function renderGallery() {
+      const track = document.getElementById('gallery-track');
+      const emptyEl = document.getElementById('gallery-empty');
+      const emptyRestoreBtn = document.getElementById('empty-restore-btn');
+      if (!track) return;
+      const catalog = getPlayableCatalog();
+      if (state.focusedIndex >= catalog.length) state.focusedIndex = Math.max(0, catalog.length - 1);
+
+      track.innerHTML = '';
+      if (emptyEl) emptyEl.hidden = catalog.length > 0;
+      if (emptyRestoreBtn) emptyRestoreBtn.hidden = state.deletedIds.length === 0;
+      if (catalog.length === 0) return;
+
+      catalog.forEach((item, idx) => {
+        const card = document.createElement('div');
+        card.className = 'gallery-card';
+        if (idx === state.focusedIndex) card.classList.add('is-focused');
+
+        const coverBtn = document.createElement('button');
+        coverBtn.type = 'button';
+        coverBtn.className = 'gallery-cover-btn';
+        coverBtn.setAttribute('aria-label', `${item.title}, ${item.category}. ${idx === state.focusedIndex ? 'Klik untuk mainkan' : 'Klik untuk fokus'}`);
+
+        const img = document.createElement('img');
+        img.src = getThumbnailDataUrl(item);
+        img.alt = item.title;
+        img.width = 164;
+        img.height = 164;
+        img.decoding = 'async';
+        coverBtn.appendChild(img);
+
+        coverBtn.addEventListener('click', () => {
+          if (galleryDragMoved) return;
+          if (state.focusedIndex === idx) {
+            const spineEl = document.querySelector(`.spine-btn[data-id="${item.id}"]`);
+            pullArtworkToPlay(item, spineEl || coverBtn);
+          } else {
+            setFocusedGalleryIndex(idx);
+          }
+        });
+
+        const best = getBestRecordForArtwork(item.id);
+        const cap = document.createElement('div');
+        cap.className = 'gallery-caption';
+        cap.innerHTML = `
+          <div class="gallery-cap-cat">${item.category} · ${item.creator}</div>
+          <div class="gallery-cap-title">${item.title}</div>
+          <div class="gallery-cap-best">${best ? `BEST ${formatTime(best.bestTime)} · ${best.bestMoves} MOVES` : 'UNSOLVED'}</div>
+        `;
+
+        const actionsRow = document.createElement('div');
+        actionsRow.className = 'gallery-cap-actions';
+
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className = 'gallery-play-btn';
+        playBtn.textContent = 'Mainkan';
+        playBtn.setAttribute('aria-label', `Mainkan puzzle ${item.title}`);
+        playBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        playBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const spineEl = document.querySelector(`.spine-btn[data-id="${item.id}"]`);
+          pullArtworkToPlay(item, spineEl || coverBtn);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'delete-book-btn';
+        delBtn.textContent = 'Hapus Buku';
+        delBtn.setAttribute('aria-label', `Hapus buku ${item.title}`);
+        delBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          handleDeleteConfirmation(delBtn, item.id);
+        });
+
+        actionsRow.appendChild(playBtn);
+        actionsRow.appendChild(delBtn);
+        cap.appendChild(actionsRow);
+
+        card.appendChild(coverBtn);
+        card.appendChild(cap);
+        track.appendChild(card);
+      });
+
+      positionGalleryTrack();
+    }
+
+    function resetDeleteButton(btn) {
+      if (!btn) return;
+      clearTimeout(btn._confirmTimer);
+      btn.dataset.confirming = 'false';
+      btn.textContent = 'Hapus Buku';
+      btn.classList.remove('confirming');
+    }
+
+    function handleDeleteConfirmation(btn, artworkId) {
+      if (!btn || !artworkId) return;
+      if (btn.dataset.confirming !== 'true') {
+        btn.dataset.confirming = 'true';
+        btn.textContent = 'Yakin Hapus?';
+        btn.classList.add('confirming');
+        clearTimeout(btn._confirmTimer);
+        btn._confirmTimer = setTimeout(() => resetDeleteButton(btn), 3000);
+        return;
+      }
+      resetDeleteButton(btn);
+      deleteArtworkById(artworkId);
+    }
+
+    function deleteArtworkById(artworkId) {
+      const catalog = getPlayableCatalog();
+      const target = catalog.find((item) => item.id === artworkId);
+      if (!target) return;
+
+      cancelBookAnimation();
+      if (state.view === 'play' && state.pulledId === artworkId) {
+        stopTimer();
+        state.pulledId = null;
+        state.selectedSwapPos = null;
+        setViewMode('gallery');
+      }
+
+      deleteArtworkFromState(state, artworkId);
+      artDataUrlCache.delete(artworkId);
+      thumbDataUrlCache.delete(artworkId);
+      if (storageBackend === 'server') {
+        apiRequest(`/api/artworks/${encodeURIComponent(artworkId)}`, { method: 'DELETE' }).catch(() => {
+          showToast('Gagal menghapus dari folder database.');
+        });
+      } else {
+        saveStorage();
+      }
+
+      const nextCatalog = getPlayableCatalog();
+      state.focusedIndex = Math.max(0, Math.min(state.focusedIndex, nextCatalog.length - 1));
+
+      playBookCloseSound();
+      renderHeader();
+      renderShelf();
+      renderGallery();
+      showToast(`Buku "${target.title}" dihapus.`);
+    }
+
+    function restoreDeletedBooks() {
+      if (state.deletedIds.length === 0) return;
+      state.deletedIds = [];
+      if (storageBackend === 'server') {
+        apiRequest('/api/artworks/restore', { method: 'POST', body: '{}' }).catch(() => {
+          showToast('Gagal memulihkan koleksi di database.');
+        });
+      } else {
+        saveStorage();
+      }
+      renderHeader();
+      renderShelf();
+      renderGallery();
+      showToast('Koleksi bawaan dipulihkan.');
+    }
+
+    function syncGalleryCaptions() {
+      const track = document.getElementById('gallery-track');
+      if (!track) return;
+      const catalog = getPlayableCatalog();
+      Array.from(track.children).forEach((card, idx) => {
+        card.classList.toggle('is-focused', idx === state.focusedIndex);
+        const item = catalog[idx];
+        if (!item) return;
+        const bestEl = card.querySelector('.gallery-cap-best');
+        if (bestEl) {
+          const best = getBestRecordForArtwork(item.id);
+          bestEl.textContent = best ? `BEST ${formatTime(best.bestTime)} · ${best.bestMoves} MOVES` : 'UNSOLVED';
+        }
+      });
+      positionGalleryTrack();
+    }
+
+    function getGalleryMetrics() {
+      const canvas = document.getElementById('scene-canvas');
+      const isCompact = canvas && canvas.dataset.compact === 'true';
+      return isCompact
+        ? { stride: 148, focusExtra: 20, halfCard: 68 }
+        : { stride: 180, focusExtra: 26, halfCard: 82 };
+    }
+
+    function positionGalleryTrack(extraOffsetPx = 0) {
+      const view = document.getElementById('gallery-view');
+      const track = document.getElementById('gallery-track');
+      if (!view || !track) return;
+      const cards = track.children;
+      if (!cards.length) return;
+
+      const viewWidth = view.clientWidth || 1025;
+      const { stride, focusExtra, halfCard } = getGalleryMetrics();
+      const focusedCenter = state.focusedIndex * stride + focusExtra + halfCard;
+      const translateX = viewWidth / 2 - focusedCenter + extraOffsetPx;
+      track.style.transform = `translate3d(${translateX}px, 0, 0)`;
+    }
+
+    function setFocusedGalleryIndex(nextIdx) {
+      const catalog = getPlayableCatalog();
+      const clamped = Math.max(0, Math.min(catalog.length - 1, nextIdx));
+      if (clamped === state.focusedIndex) {
+        positionGalleryTrack();
+        return;
+      }
+      state.focusedIndex = clamped;
+      const track = document.getElementById('gallery-track');
+      if (track) {
+        Array.from(track.children).forEach((el, idx) => {
+          el.classList.toggle('is-focused', idx === clamped);
+        });
+      }
+      positionGalleryTrack();
+    }
+
+    /* Gallery drag & wheel */
+    let galleryDragging = false;
+    let galleryDragStartX = 0;
+    let galleryDragDeltaX = 0;
+    let galleryDragMoved = false;
+
+    function initGalleryInteractions() {
+      const gallery = document.getElementById('gallery-view');
+      const track = document.getElementById('gallery-track');
+      if (!gallery || !track) return;
+
+      gallery.addEventListener('pointerdown', (e) => {
+        if (state.view !== 'gallery') return;
+        galleryDragging = true;
+        galleryDragStartX = e.clientX;
+        galleryDragDeltaX = 0;
+        galleryDragMoved = false;
+        gallery.classList.add('grabbing');
+        track.classList.add('dragging');
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!galleryDragging) return;
+        const dx = e.clientX - galleryDragStartX;
+        if (Math.abs(dx) > 6) galleryDragMoved = true;
+        const canvasScale = Math.max(window.innerWidth / CANVAS_W, window.innerHeight / CANVAS_H);
+        galleryDragDeltaX = dx / canvasScale;
+        positionGalleryTrack(galleryDragDeltaX);
+      });
+
+      window.addEventListener('pointerup', () => {
+        if (!galleryDragging) return;
+        galleryDragging = false;
+        gallery.classList.remove('grabbing');
+        track.classList.remove('dragging');
+        const { stride } = getGalleryMetrics();
+        const stepShift = Math.round(-galleryDragDeltaX / stride);
+        setFocusedGalleryIndex(state.focusedIndex + stepShift);
+        setTimeout(() => { galleryDragMoved = false; }, 40);
+      });
+
+      let wheelAccum = 0;
+      let wheelCooldown = null;
+      gallery.addEventListener('wheel', (e) => {
+        if (state.view !== 'gallery') return;
+        e.preventDefault();
+        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        wheelAccum += delta;
+        if (Math.abs(wheelAccum) >= 48) {
+          setFocusedGalleryIndex(state.focusedIndex + (wheelAccum > 0 ? 1 : -1));
+          wheelAccum = 0;
+        }
+        clearTimeout(wheelCooldown);
+        wheelCooldown = setTimeout(() => { wheelAccum = 0; }, 160);
+      }, { passive: false });
+    }
+
+    /* ============================================================
+     * Play View, Unfold Animation & Puzzle Engine
+     * ============================================================ */
+    function stopTimer() {
+      clearInterval(timerIntervalId);
+      timerIntervalId = null;
+    }
+
+    function startTimerIfNeeded() {
+      if (state.timerStarted || state.solved) return;
+      state.timerStarted = true;
+      timerIntervalId = setInterval(() => {
+        state.elapsedSeconds += 1;
+        const tEl = document.getElementById('timer-val');
+        if (tEl) tEl.textContent = formatTime(state.elapsedSeconds);
+      }, 1000);
+    }
+
+    function setViewMode(viewName) {
+      state.view = viewName;
+      const galleryView = document.getElementById('gallery-view');
+      const playView = document.getElementById('play-view');
+      const hint = document.getElementById('wall-hint');
+      const tabGallery = document.getElementById('tab-gallery');
+      const tabPlay = document.getElementById('tab-play');
+
+      const isPlay = viewName === 'play';
+      galleryView.classList.toggle('hidden', isPlay);
+      playView.classList.toggle('active', isPlay);
+      playView.setAttribute('aria-hidden', isPlay ? 'false' : 'true');
+      hint.classList.toggle('hidden', isPlay);
+      tabGallery.setAttribute('aria-selected', isPlay ? 'false' : 'true');
+      tabPlay.setAttribute('aria-selected', isPlay ? 'true' : 'false');
+    }
+
+    function configureGhostBookAppearance(item) {
+      const ghost = document.getElementById('unfold-ghost');
+      const ghostImg = document.getElementById('unfold-ghost-img');
+      const coverTitle = document.getElementById('unfold-cover-title');
+      if (!ghost || !item) return;
+      ghost.style.setProperty('--book-bg', item.spineBg || '#25262b');
+      ghost.style.setProperty('--book-fg', item.spineFg || '#f6f3ec');
+      ghost.style.setProperty('--book-accent', item.accent || '#e09f3e');
+      if (coverTitle) coverTitle.textContent = item.title;
+      if (ghostImg) ghostImg.src = getArtworkDataUrl(item);
+    }
+
+    function cancelBookAnimation() {
+      animToken += 1;
+      clearTimeout(animTimeoutMain);
+      clearTimeout(animTimeoutCleanup);
+      const ghost = document.getElementById('unfold-ghost');
+      if (ghost) {
+        ghost.classList.remove('is-open');
+        ghost.style.display = 'none';
+        ghost.style.opacity = '0';
+      }
+      state.isUnfolding = false;
+    }
+
+    function returnToGallery() {
+      const prevItem = getCurrentArtwork();
+      const board = document.getElementById('puzzle-board');
+      const startRect = board ? board.getBoundingClientRect() : null;
+      const targetSpine = prevItem ? document.querySelector(`.spine-btn[data-id="${prevItem.id}"]`) : null;
+      const targetRect = targetSpine ? targetSpine.getBoundingClientRect() : null;
+
+      stopTimer();
+      cancelBookAnimation();
+      state.pulledId = null;
+      state.selectedSwapPos = null;
+      setViewMode('gallery');
+      syncShelfState();
+      syncGalleryCaptions();
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const ghost = document.getElementById('unfold-ghost');
+      if (!reducedMotion && ghost && prevItem && startRect && targetRect && startRect.width > 0 && targetRect.width > 0) {
+        const token = ++animToken;
+        playBookCloseSound();
+        configureGhostBookAppearance(prevItem);
+        const dx = targetRect.left - startRect.left;
+        const dy = targetRect.top - startRect.top;
+        const sx = targetRect.width / startRect.width;
+        const sy = targetRect.height / startRect.height;
+
+        ghost.style.transition = 'none';
+        ghost.style.left = `${startRect.left}px`;
+        ghost.style.top = `${startRect.top}px`;
+        ghost.style.width = `${startRect.width}px`;
+        ghost.style.height = `${startRect.height}px`;
+        ghost.style.transform = 'translate3d(0, 0, 0) scale(1, 1)';
+        ghost.style.opacity = '1';
+        ghost.style.display = 'block';
+        ghost.classList.add('is-open');
+
+        ghost.getBoundingClientRect();
+
+        ghost.style.transition = 'transform 0.48s cubic-bezier(.2, .8, .2, 1), opacity 0.18s ease 0.32s';
+        ghost.classList.remove('is-open');
+        ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+        ghost.style.opacity = '0';
+
+        animTimeoutCleanup = setTimeout(() => {
+          if (token !== animToken) return;
+          ghost.style.display = 'none';
+        }, 520);
+      }
+    }
+
+    function getCurrentArtwork() {
+      const catalog = getPlayableCatalog();
+      return catalog.find((i) => i.id === state.pulledId) || catalog[state.focusedIndex] || catalog[0];
+    }
+
+    function resetBoardForCurrentArtwork(animateTiles = true) {
+      stopTimer();
+      state.moves = 0;
+      state.elapsedSeconds = 0;
+      state.timerStarted = false;
+      state.solved = false;
+      state.selectedSwapPos = null;
+      state.tiles = state.mode === 'sliding'
+        ? createSolvableShuffle(state.gridSize)
+        : createSwapShuffle(state.gridSize);
+      shouldAnimateTilesNextRender = animateTiles;
+
+      renderPlayMetadata();
+      renderPuzzleBoard(true);
+    }
+
+    function pullArtworkToPlay(item, sourceEl) {
+      if (!item) return;
+      cancelBookAnimation();
+
+      const startRect = sourceEl ? sourceEl.getBoundingClientRect() : null;
+      if (sourceEl && sourceEl.classList.contains('spine-btn')) {
+        triggerShelfPullNudge(sourceEl);
+      }
+
+      state.pulledId = item.id;
+      const catalog = getPlayableCatalog();
+      const idx = catalog.findIndex((x) => x.id === item.id);
+      if (idx !== -1) state.focusedIndex = idx;
+
+      syncShelfState();
+      setViewMode('play');
+      resetBoardForCurrentArtwork(true);
+
+      const board = document.getElementById('puzzle-board');
+      const ghost = document.getElementById('unfold-ghost');
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (!startRect || !ghost || !board || reducedMotion || startRect.width === 0) {
+        if (board) board.classList.add('ready');
+        return;
+      }
+
+      const targetRect = board.getBoundingClientRect();
+      if (targetRect.width === 0) {
+        board.classList.add('ready');
+        return;
+      }
+
+      const token = ++animToken;
+      state.isUnfolding = true;
+      board.classList.remove('ready');
+      playBookOpenSound();
+      configureGhostBookAppearance(item);
+
+      const dx = startRect.left - targetRect.left;
+      const dy = startRect.top - targetRect.top;
+      const sx = startRect.width / targetRect.width;
+      const sy = startRect.height / targetRect.height;
+
+      ghost.classList.remove('is-open');
+      ghost.style.transition = 'none';
+      ghost.style.left = `${targetRect.left}px`;
+      ghost.style.top = `${targetRect.top}px`;
+      ghost.style.width = `${targetRect.width}px`;
+      ghost.style.height = `${targetRect.height}px`;
+      ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+      ghost.style.opacity = '1';
+      ghost.style.display = 'block';
+
+      // Force layout before GPU FLIP 3D cover unfold
+      ghost.getBoundingClientRect();
+
+      ghost.style.transition = 'transform 0.78s cubic-bezier(.2, .8, .2, 1), opacity 0.2s ease';
+      ghost.style.transform = 'translate3d(0, 0, 0) scale(1, 1)';
+      ghost.classList.add('is-open');
+
+      animTimeoutMain = setTimeout(() => {
+        if (token !== animToken) return;
+        shouldAnimateTilesNextRender = true;
+        renderPuzzleBoard(true);
+        board.classList.add('ready');
+        playShuffleSound();
+        ghost.style.opacity = '0';
+        animTimeoutCleanup = setTimeout(() => {
+          if (token !== animToken) return;
+          ghost.style.display = 'none';
+          ghost.classList.remove('is-open');
+          state.isUnfolding = false;
+        }, 200);
+      }, 760);
+    }
+
+    function renderPlayMetadata() {
+      const item = getCurrentArtwork();
+      if (!item) return;
+      const totalPcs = state.gridSize * state.gridSize;
+      const rec = state.records[getRecordKey(item.id, state.gridSize, state.mode)];
+      const bestLabel = rec ? `BEST ${formatTime(rec.bestTime)}` : 'UNSOLVED';
+
+      document.getElementById('play-category').textContent = item.category;
+      document.getElementById('play-title').textContent = item.title;
+      document.getElementById('play-meta').textContent = `${state.gridSize}×${state.gridSize} · ${totalPcs} PCS · ${bestLabel}${state.solved ? ' · SOLVED' : ''}`;
+      document.getElementById('moves-val').textContent = String(state.moves);
+      document.getElementById('timer-val').textContent = formatTime(state.elapsedSeconds);
+
+      const url = getArtworkDataUrl(item);
+      document.getElementById('peek-thumb-img').src = url;
+      document.getElementById('peek-img').src = url;
+
+      document.querySelectorAll('.grid-btn').forEach((btn) => {
+        btn.classList.toggle('is-active', Number(btn.dataset.grid) === state.gridSize);
+      });
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.mode === state.mode);
+      });
+      const compactGridBtn = document.getElementById('compact-grid-btn');
+      if (compactGridBtn) compactGridBtn.textContent = `Grid ${state.gridSize}×${state.gridSize}`;
+      resetDeleteButton(document.getElementById('play-delete-btn'));
+    }
+
+    const tileNodesById = new Map();
+
+    function renderPuzzleBoard(forceRebuild = false) {
+      const board = document.getElementById('puzzle-board');
+      const item = getCurrentArtwork();
+      if (!board || !item) return;
+
+      const N = state.gridSize;
+      const total = N * N;
+      const blankValue = total - 1;
+      const artUrl = getArtworkDataUrl(item);
+      const tilePct = 100 / N;
+      const renderKey = `${item.id}:${N}:${state.mode}`;
+      const needsBuild = forceRebuild || board.dataset.renderKey !== renderKey;
+
+      board.style.setProperty('--art-url', `url("${artUrl}")`);
+      board.classList.toggle('is-solved', state.solved);
+      const animateTiles = shouldAnimateTilesNextRender;
+      shouldAnimateTilesNextRender = false;
+
+      if (needsBuild) {
+        board.dataset.renderKey = renderKey;
+        board.innerHTML = '';
+        tileNodesById.clear();
+
+        if (state.mode === 'sliding') {
+          const blankFill = document.createElement('div');
+          blankFill.className = 'blank-fill-tile';
+          board.appendChild(blankFill);
+        }
+
+        for (let pos = 0; pos < state.tiles.length; pos++) {
+          const tileId = state.tiles[pos];
+          if (state.mode === 'sliding' && tileId === blankValue) continue;
+
+          const curRow = Math.floor(pos / N);
+          const curCol = pos % N;
+          const origRow = Math.floor(tileId / N);
+          const origCol = tileId % N;
+
+          const tileBtn = document.createElement('button');
+          tileBtn.type = 'button';
+          tileBtn.className = 'puzzle-tile';
+          if (animateTiles) {
+            tileBtn.classList.add('tile-entering');
+            tileBtn.style.setProperty('--tile-delay', `${pos * 18}ms`);
+          }
+          if (state.mode === 'swap' && state.selectedSwapPos === pos) {
+            tileBtn.classList.add('is-selected');
+          }
+          tileBtn.dataset.pos = String(pos);
+          tileBtn.dataset.tile = String(tileId);
+          tileBtn.style.width = `${tilePct}%`;
+          tileBtn.style.height = `${tilePct}%`;
+          tileBtn.style.transform = `translate3d(${curCol * 100}%, ${curRow * 100}%, 0)`;
+          tileBtn.style.backgroundSize = `${N * 100}% ${N * 100}%`;
+          tileBtn.style.backgroundPosition = `${(origCol / (N - 1)) * 100}% ${(origRow / (N - 1)) * 100}%`;
+          tileBtn.setAttribute('aria-label', `Kepingan ${tileId + 1} di baris ${curRow + 1} kolom ${curCol + 1}`);
+
+          tileBtn.addEventListener('click', () => handleTileClick(Number(tileBtn.dataset.pos)));
+          tileNodesById.set(tileId, tileBtn);
+          board.appendChild(tileBtn);
+        }
+
+        const glint = document.createElement('div');
+        glint.className = 'solve-glint';
+        glint.setAttribute('aria-hidden', 'true');
+        board.appendChild(glint);
+        return;
+      }
+
+      for (let pos = 0; pos < state.tiles.length; pos++) {
+        const tileId = state.tiles[pos];
+        if (state.mode === 'sliding' && tileId === blankValue) continue;
+        const tileBtn = tileNodesById.get(tileId);
+        if (!tileBtn) continue;
+
+        const curRow = Math.floor(pos / N);
+        const curCol = pos % N;
+        tileBtn.dataset.pos = String(pos);
+        tileBtn.style.transform = `translate3d(${curCol * 100}%, ${curRow * 100}%, 0)`;
+        tileBtn.classList.toggle('is-selected', state.mode === 'swap' && state.selectedSwapPos === pos);
+        tileBtn.setAttribute('aria-label', `Kepingan ${tileId + 1} di baris ${curRow + 1} kolom ${curCol + 1}`);
+      }
+    }
+
+    function handleTileClick(pos) {
+      if (state.solved || state.isUnfolding) return;
+
+      if (state.mode === 'sliding') {
+        const res = applySlideMove(state.tiles, pos, state.gridSize);
+        if (!res) return;
+        startTimerIfNeeded();
+        state.tiles = res.tiles;
+        state.moves += 1;
+        playSlideClick();
+        if (res.snapped) playSnapCorrect();
+        afterMoveUpdate();
+        return;
+      }
+
+      // Swap Grid mode
+      if (state.selectedSwapPos === null) {
+        state.selectedSwapPos = pos;
+        renderPuzzleBoard();
+        return;
+      }
+      if (state.selectedSwapPos === pos) {
+        state.selectedSwapPos = null;
+        renderPuzzleBoard();
+        return;
+      }
+      const res = applySwapMove(state.tiles, state.selectedSwapPos, pos);
+      state.selectedSwapPos = null;
+      if (!res) return;
+      startTimerIfNeeded();
+      state.tiles = res.tiles;
+      state.moves += 1;
+      playSlideClick();
+      if (res.snapped) playSnapCorrect();
+      afterMoveUpdate();
+    }
+
+    function afterMoveUpdate() {
+      if (isSolved(state.tiles)) {
+        state.solved = true;
+        stopTimer();
+        playCompleteChord();
+
+        const item = getCurrentArtwork();
+        if (item) {
+          const key = getRecordKey(item.id, state.gridSize, state.mode);
+          const prev = state.records[key];
+          if (!prev || state.elapsedSeconds < prev.bestTime) {
+            state.records[key] = {
+              bestTime: state.elapsedSeconds,
+              bestMoves: state.moves,
+              solvedAt: Date.now(),
+            };
+          }
+          if (!state.solvedIds.includes(item.id)) {
+            state.solvedIds.push(item.id);
+          }
+          if (storageBackend === 'server') {
+            apiRequest('/api/records', {
+              method: 'POST',
+              body: JSON.stringify({
+                artworkId: item.id,
+                gridSize: state.gridSize,
+                mode: state.mode,
+                elapsedSeconds: state.elapsedSeconds,
+                moves: state.moves,
+              }),
+            }).catch(() => {});
+          } else {
+            saveStorage();
+          }
+          renderHeader();
+          syncShelfState();
+          showToast(`Selesai dalam ${formatTime(state.elapsedSeconds)} (${state.moves} langkah)`);
+        }
+      }
+      renderPlayMetadata();
+      renderPuzzleBoard();
+    }
+
+    /* ============================================================
+     * Custom Image Upload (Auto Center-Crop 1:1 Client-Side)
+     * ============================================================ */
+    function processUploadedFile(file) {
+      const check = validateUploadFile(file);
+      if (!check.ok) {
+        showToast(check.error);
+        return;
+      }
+
+      showToast('Memproses gambar...');
+      const reader = new FileReader();
+      reader.onerror = () => showToast('Gagal membaca file gambar.');
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => showToast('File gambar tidak dapat dimuat.');
+        img.onload = () => {
+          const side = Math.min(img.naturalWidth, img.naturalHeight);
+          const sx = Math.floor((img.naturalWidth - side) / 2);
+          const sy = Math.floor((img.naturalHeight - side) / 2);
+
+          const canvas = document.createElement('canvas');
+          canvas.width = 600;
+          canvas.height = 600;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, 600, 600);
+
+          const sample = ctx.getImageData(300, 300, 1, 1).data;
+          const lum = 0.299 * sample[0] + 0.587 * sample[1] + 0.114 * sample[2];
+          const spineBg = `rgb(${sample[0]}, ${sample[1]}, ${sample[2]})`;
+          const spineFg = lum > 145 ? '#17181c' : '#f6f3ec';
+          const cleanName = (file.name || 'Custom Foto')
+            .replace(/\.[^.]+$/, '')
+            .replace(/[_-]+/g, ' ')
+            .trim()
+            .slice(0, 24) || 'Custom Foto';
+
+          const rand = mulberry32(Date.now());
+          const imageBase64 = canvas.toDataURL('image/jpeg', 0.88);
+          const draftItem = {
+            id: `custom-${Date.now()}`,
+            title: cleanName,
+            creator: state.playerName,
+            category: 'CUSTOM UPLOAD',
+            dataUrl: imageBase64,
+            spineBg,
+            spineFg,
+            accent: spineFg,
+            height: Math.round(103 + rand() * 8),
+            tilt: ((rand() * 1.4) - 0.7).toFixed(2),
+          };
+
+          const finishInsert = (savedItem, toastMsg) => {
+            state.customUploads.unshift(savedItem);
+            if (storageBackend !== 'server' && state.customUploads.length > 6) {
+              state.customUploads = state.customUploads.slice(0, 6);
+            }
+            saveStorage();
+            renderHeader();
+            renderShelf();
+            renderGallery();
+            showToast(toastMsg);
+
+            const spineEl = document.querySelector(`.spine-btn[data-id="${savedItem.id}"]`);
+            pullArtworkToPlay(savedItem, spineEl);
+          };
+
+          if (storageBackend === 'server') {
+            apiRequest('/api/uploads', {
+              method: 'POST',
+              body: JSON.stringify({
+                id: draftItem.id,
+                title: draftItem.title,
+                creator: draftItem.creator,
+                imageBase64,
+                spineBg: draftItem.spineBg,
+                spineFg: draftItem.spineFg,
+                accent: draftItem.accent,
+                height: draftItem.height,
+                tilt: draftItem.tilt,
+              }),
+            })
+              .then((savedItem) => finishInsert(savedItem, `"${savedItem.title}" tersimpan ke folder database`))
+              .catch(() => finishInsert(draftItem, `"${draftItem.title}" ditambahkan (gagal simpan ke server)`));
+          } else {
+            finishInsert(draftItem, `"${draftItem.title}" ditambahkan ke rak`);
+          }
+        };
+        img.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    }
+
+    /* ============================================================
+     * Smooth Self-Idling GPU Parallax (No Root CSS Variable Cascade)
+     * ============================================================ */
+    function initParallax() {
+      const sunShaftsEl = document.querySelector('.room-sun-shafts');
+      const propLeftEl = document.querySelector('.room-prop-left');
+      const propRightEl = document.querySelector('.room-prop-right');
+      if (!sunShaftsEl && !propLeftEl && !propRightEl) return;
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reducedMotion) return;
+
+      let targetX = 0;
+      let targetY = 0;
+      let curX = 0;
+      let curY = 0;
+      let rafId = null;
+
+      function applyTransforms() {
+        if (sunShaftsEl) {
+          sunShaftsEl.style.transform = `translate3d(${(-curX * 12).toFixed(2)}px, ${(-curY * 6).toFixed(2)}px, 0)`;
+        }
+        if (propLeftEl) {
+          propLeftEl.style.transform = `translate3d(${(-curX * 18).toFixed(2)}px, ${(-curY * 9).toFixed(2)}px, 0)`;
+        }
+        if (propRightEl) {
+          propRightEl.style.transform = `translate3d(${(-curX * 18).toFixed(2)}px, ${(-curY * 9).toFixed(2)}px, 0)`;
+        }
+      }
+
+      function tick() {
+        if (state.isUnfolding) {
+          rafId = window.requestAnimationFrame(tick);
+          return;
+        }
+        curX += (targetX - curX) * 0.08;
+        curY += (targetY - curY) * 0.08;
+        applyTransforms();
+
+        if (Math.abs(targetX - curX) < 0.002 && Math.abs(targetY - curY) < 0.002) {
+          curX = targetX;
+          curY = targetY;
+          applyTransforms();
+          rafId = null;
+          return;
+        }
+        rafId = window.requestAnimationFrame(tick);
+      }
+
+      function scheduleTick() {
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(tick);
+        }
+      }
+
+      window.addEventListener('pointermove', (e) => {
+        if (e.pointerType === 'touch' || state.isUnfolding) return;
+        const w = window.innerWidth || 1;
+        const h = window.innerHeight || 1;
+        targetX = Math.max(-1, Math.min(1, (e.clientX / w) * 2 - 1));
+        targetY = Math.max(-1, Math.min(1, (e.clientY / h) * 2 - 1));
+        scheduleTick();
+      }, { passive: true });
+
+      document.addEventListener('mouseleave', () => {
+        targetX = 0;
+        targetY = 0;
+        scheduleTick();
+      });
+    }
+
+    /* ============================================================
+     * Event Wiring & Initialization
+     * ============================================================ */
+    async function init() {
+      updateViewportScale();
+      window.addEventListener('resize', () => {
+        updateViewportScale();
+        positionGalleryTrack();
+      });
+
+      await loadInitialState();
+      renderHeader();
+      updateClock();
+      setInterval(updateClock, 15000);
+      renderShelf();
+      renderGallery();
+
+      // View toggle
+      document.getElementById('tab-gallery').addEventListener('click', () => {
+        if (state.view === 'play') returnToGallery();
+      });
+      document.getElementById('tab-play').addEventListener('click', () => {
+        if (state.view === 'gallery') {
+          const item = getPlayableCatalog()[state.focusedIndex];
+          if (!item) return;
+          const spineEl = document.querySelector(`.spine-btn[data-id="${item.id}"]`);
+          pullArtworkToPlay(item, spineEl);
+        }
+      });
+
+      document.getElementById('header-restore-btn').addEventListener('click', restoreDeletedBooks);
+      document.getElementById('empty-restore-btn').addEventListener('click', restoreDeletedBooks);
+      document.getElementById('play-delete-btn').addEventListener('click', () => {
+        const item = getCurrentArtwork();
+        if (item) handleDeleteConfirmation(document.getElementById('play-delete-btn'), item.id);
+      });
+
+      // Editable player name
+      const nameBtn = document.getElementById('player-name-btn');
+      nameBtn.addEventListener('click', () => {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.maxLength = 24;
+        input.value = state.playerName;
+        input.className = 'player-name-input';
+        input.setAttribute('aria-label', 'Nama pemain');
+        nameBtn.replaceWith(input);
+        input.focus();
+        input.select();
+
+        const commit = () => {
+          const val = input.value.trim();
+          if (val) state.playerName = val.slice(0, 24);
+          if (storageBackend === 'server') {
+            apiRequest('/api/profile', {
+              method: 'PUT',
+              body: JSON.stringify({ playerName: state.playerName, muted: state.muted }),
+            }).catch(() => {});
+          } else {
+            saveStorage();
+          }
+          input.replaceWith(nameBtn);
+          renderHeader();
+        };
+        input.addEventListener('blur', commit);
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') input.blur();
+          if (e.key === 'Escape') {
+            input.value = state.playerName;
+            input.blur();
+          }
+        });
+      });
+
+      // Header Upload & Reset Skor
+      const fileInput = document.getElementById('file-input');
+      document.getElementById('header-upload-btn').addEventListener('click', () => fileInput.click());
+      document.getElementById('empty-upload-btn').addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) processUploadedFile(f);
+        fileInput.value = '';
+      });
+
+      const resetBtn = document.getElementById('header-reset-btn');
+      resetBtn.addEventListener('click', () => {
+        if (!state.resetConfirmPending) {
+          state.resetConfirmPending = true;
+          resetBtn.textContent = 'Yakin Reset?';
+          resetBtn.classList.add('confirming');
+          clearTimeout(resetConfirmTimerId);
+          resetConfirmTimerId = setTimeout(() => {
+            state.resetConfirmPending = false;
+            resetBtn.textContent = 'Reset Skor';
+            resetBtn.classList.remove('confirming');
+          }, 3000);
+          return;
+        }
+        state.resetConfirmPending = false;
+        clearTimeout(resetConfirmTimerId);
+        resetBtn.textContent = 'Reset Skor';
+        resetBtn.classList.remove('confirming');
+        state.records = {};
+        state.solvedIds = [];
+        if (storageBackend === 'server') {
+          apiRequest('/api/records', { method: 'DELETE' }).catch(() => {});
+        } else {
+          saveStorage();
+        }
+        renderHeader();
+        syncShelfState();
+        syncGalleryCaptions();
+        if (state.view === 'play') renderPlayMetadata();
+        showToast('Semua skor terbaik telah direset.');
+      });
+
+      // Mute toggle
+      document.getElementById('mute-btn').addEventListener('click', () => {
+        state.muted = !state.muted;
+        if (storageBackend === 'server') {
+          apiRequest('/api/profile', {
+            method: 'PUT',
+            body: JSON.stringify({ playerName: state.playerName, muted: state.muted }),
+          }).catch(() => {});
+        } else {
+          saveStorage();
+        }
+        renderHeader();
+      });
+
+      // Play controls
+      document.querySelectorAll('.grid-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = Number(btn.dataset.grid);
+          if (next === state.gridSize) return;
+          state.gridSize = next;
+          resetBoardForCurrentArtwork();
+        });
+      });
+
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = btn.dataset.mode;
+          if (next === state.mode) return;
+          state.mode = next;
+          resetBoardForCurrentArtwork();
+        });
+      });
+
+      document.getElementById('shuffle-btn').addEventListener('click', () => {
+        playShuffleSound();
+        resetBoardForCurrentArtwork(true);
+      });
+      document.getElementById('compact-shuffle-btn').addEventListener('click', () => {
+        playShuffleSound();
+        resetBoardForCurrentArtwork(true);
+      });
+
+      document.getElementById('compact-grid-btn').addEventListener('click', () => {
+        const order = [3, 4, 5];
+        state.gridSize = order[(order.indexOf(state.gridSize) + 1) % order.length];
+        resetBoardForCurrentArtwork();
+      });
+
+      document.getElementById('random-btn').addEventListener('click', () => {
+        const catalog = getPlayableCatalog();
+        if (catalog.length < 2) return;
+        let nextIdx = state.focusedIndex;
+        while (nextIdx === state.focusedIndex) {
+          nextIdx = Math.floor(Math.random() * catalog.length);
+        }
+        const item = catalog[nextIdx];
+        const spineEl = document.querySelector(`.spine-btn[data-id="${item.id}"]`);
+        pullArtworkToPlay(item, spineEl);
+      });
+
+      // Peek (hold on desktop thumb or toggle/hold on compact)
+      const peekOverlay = document.getElementById('peek-overlay');
+      const showPeek = () => peekOverlay.classList.add('visible');
+      const hidePeek = () => peekOverlay.classList.remove('visible');
+
+      const peekThumb = document.getElementById('peek-thumb-btn');
+      peekThumb.addEventListener('pointerdown', showPeek);
+      peekThumb.addEventListener('pointerup', hidePeek);
+      peekThumb.addEventListener('pointerleave', hidePeek);
+      peekThumb.addEventListener('pointercancel', hidePeek);
+      peekThumb.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') showPeek(); });
+      peekThumb.addEventListener('keyup', hidePeek);
+
+      const compactPeekBtn = document.getElementById('compact-peek-btn');
+      compactPeekBtn.addEventListener('pointerdown', showPeek);
+      compactPeekBtn.addEventListener('pointerup', hidePeek);
+      compactPeekBtn.addEventListener('pointerleave', hidePeek);
+      compactPeekBtn.addEventListener('pointercancel', hidePeek);
+
+      // Wall drag-and-drop image upload
+      const wall = document.getElementById('wall');
+      const dropOverlay = document.getElementById('drop-overlay');
+      let dragDepth = 0;
+
+      wall.addEventListener('dragenter', (e) => {
+        if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          dragDepth += 1;
+          dropOverlay.classList.add('visible');
+        }
+      });
+      wall.addEventListener('dragover', (e) => {
+        if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+        }
+      });
+      wall.addEventListener('dragleave', () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) dropOverlay.classList.remove('visible');
+      });
+      wall.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        dropOverlay.classList.remove('visible');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) processUploadedFile(file);
+      });
+
+      // Global Keyboard Navigation
+      window.addEventListener('keydown', (e) => {
+        const activeTag = document.activeElement && document.activeElement.tagName;
+        if (activeTag === 'INPUT') return;
+
+        if (e.key === 'Escape' && state.view === 'play') {
+          e.preventDefault();
+          returnToGallery();
+          return;
+        }
+
+        if (state.view === 'gallery') {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            setFocusedGalleryIndex(state.focusedIndex - 1);
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            setFocusedGalleryIndex(state.focusedIndex + 1);
+          } else if (e.key === 'Enter' && (!document.activeElement || document.activeElement === document.body)) {
+            e.preventDefault();
+            const item = getPlayableCatalog()[state.focusedIndex];
+            if (!item) return;
+            const spineEl = document.querySelector(`.spine-btn[data-id="${item.id}"]`);
+            pullArtworkToPlay(item, spineEl);
+          }
+          return;
+        }
+
+        if (state.view === 'play') {
+          if (e.code === 'Space' && (!document.activeElement || !document.activeElement.closest('button'))) {
+            e.preventDefault();
+            resetBoardForCurrentArtwork();
+            return;
+          }
+          if (state.mode === 'sliding' && !state.solved && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+            e.preventDefault();
+            const N = state.gridSize;
+            const blankPos = state.tiles.indexOf(N * N - 1);
+            const br = Math.floor(blankPos / N);
+            const bc = blankPos % N;
+            let targetPos = -1;
+            if (e.key === 'ArrowUp' && br < N - 1) targetPos = (br + 1) * N + bc;
+            if (e.key === 'ArrowDown' && br > 0) targetPos = (br - 1) * N + bc;
+            if (e.key === 'ArrowLeft' && bc < N - 1) targetPos = br * N + (bc + 1);
+            if (e.key === 'ArrowRight' && bc > 0) targetPos = br * N + (bc - 1);
+            if (targetPos !== -1) handleTileClick(targetPos);
+          }
+        }
+      });
+
+      initGalleryInteractions();
+      initParallax();
+    }
+
+    if (typeof document !== 'undefined' && document.getElementById('scene-canvas')) {
+      init();
+    }
+  </script>
+</body>
+</html>
